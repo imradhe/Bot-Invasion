@@ -1,0 +1,82 @@
+// Animated people and robots from Kenney's Mini Characters, with weapons in their right hand.
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { clone } from 'three/addons/utils/SkeletonUtils.js';
+
+const dir = 'assets/characters/';
+const loader = new GLTFLoader();
+const [hero, robot, blaster, baton] = await Promise.all(
+  ['character-male-a', 'character-robot', 'weapon-shooter', 'weapon-sword'].map(n => loader.loadAsync(`${dir}${n}.glb`)));
+// the scatter gun is the blaster model, bigger and in a hot colour
+const scatter = blaster.scene.clone(true);
+scatter.traverse(o => { if (o.isMesh) { o.material = o.material.clone(); o.material.color.set('#ff9a3c'); } });
+const WEAPONS = { blaster: blaster.scene, scatter, baton: baton.scene };
+
+/** kind: 'hero' | 'robot'. Legs and body follow play(), the weapon arm can follow arm(). */
+export function makeActor(kind, height, tint) {
+  const source = kind === 'hero' ? hero : robot;
+  const model = clone(source.scene);
+  const size = new THREE.Box3().setFromObject(source.scene).getSize(new THREE.Vector3());
+  model.scale.setScalar(height / size.y);
+  const materials = [];
+  model.traverse(o => {
+    if (!o.isMesh) return;
+    o.castShadow = true; o.frustumCulled = false;
+    o.material = o.material.clone();
+    if (tint) o.material.color.set(tint);
+    materials.push(o.material);
+  });
+  const object = new THREE.Group(); object.add(model);
+
+  const mixer = new THREE.AnimationMixer(model);
+  const cache = new Map();
+  // part: 'all', 'body' (everything but the weapon arm) or 'arm'
+  function action(name, part) {
+    const key = `${name}/${part}`;
+    if (!cache.has(key)) {
+      const clip = source.animations.find(c => c.name === name);
+      const tracks = clip.tracks.filter(t => part === 'all' || t.name.startsWith('arm-right') === (part === 'arm'));
+      cache.set(key, mixer.clipAction(new THREE.AnimationClip(key, clip.duration, tracks)));
+    }
+    return cache.get(key);
+  }
+  const current = { main: null, arm: null };
+  function set(slot, next, once, speed) {
+    if (current[slot] === next) { if (next) next.timeScale = speed; return; }
+    current[slot]?.fadeOut(0.12);
+    current[slot] = next;
+    if (!next) return;
+    next.reset();
+    next.setLoop(once ? THREE.LoopOnce : THREE.LoopRepeat);
+    next.clampWhenFinished = once;
+    next.timeScale = speed;
+    next.fadeIn(0.12).play();
+  }
+
+  const hand = model.getObjectByName('arm-right');
+  let held = null, flashing = 0;
+  return {
+    object,
+    /** Animate the body. With armPose set, the weapon arm plays that clip instead. */
+    pose(name, { once = false, speed = 1, armPose = null, armSpeed = 1, armOnce = false } = {}) {
+      set('main', action(name, armPose ? 'body' : 'all'), once, speed);
+      set('arm', armPose ? action(armPose, 'arm') : null, armOnce, armSpeed);
+    },
+    hold(weapon) {
+      if (held) hand.remove(held);
+      held = weapon ? WEAPONS[weapon].clone(true) : null;
+      if (!held) return;
+      held.position.set(-0.24, 0, 0.01);
+      if (weapon !== 'baton') held.rotation.y = -Math.PI / 2;
+      held.scale.setScalar(weapon === 'scatter' ? 1.3 : weapon === 'blaster' ? 1 : 0.9);
+      held.traverse(o => { if (o.isMesh) o.castShadow = true; });
+      hand.add(held);
+    },
+    flash() { flashing = 0.12; },
+    update(dt) {
+      flashing -= dt;
+      for (const m of materials) m.emissive.setScalar(flashing > 0 ? 0.8 : 0);
+      mixer.update(dt);
+    },
+  };
+}

@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Campus Pet Rescue</title>
+<link rel="icon" href="data:,">
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#111;font:14px system-ui,sans-serif;color:#fff}
+  canvas{display:block}
+  .box{position:fixed;background:#000a;border-radius:8px;padding:8px 12px;pointer-events:none}
+  #minimap{position:fixed;top:12px;right:12px;width:180px;height:180px;border:3px solid #0009;border-radius:50%}
+  #place{bottom:12px;left:50%;transform:translateX(-50%);white-space:nowrap}
+  #place:empty{display:none}
+  #help{left:12px;bottom:12px}
+  .bar{width:200px;height:8px;background:#fff3;border-radius:4px;margin-bottom:6px}
+  .bar div{height:100%;border-radius:4px}
+  #health{background:#4cd964}
+  #stamina{background:#ffd23f}
+  #weapon{font-weight:600;margin-bottom:6px;white-space:pre}
+  #goal{top:12px;left:12px;max-width:300px}
+  #message{position:fixed;top:22%;width:100%;text-align:center;font-size:26px;font-weight:700;text-shadow:0 2px 8px #000;pointer-events:none}
+  #prompt{bottom:56px;left:50%;transform:translateX(-50%);font-size:18px;font-weight:600;text-align:center}
+  #prompt:empty{display:none}
+  #hurt{position:fixed;inset:0;box-shadow:inset 0 0 120px 30px #e00;opacity:0;transition:opacity .2s;pointer-events:none}
+  #menu{position:fixed;inset:0;display:grid;place-content:center;justify-items:center;text-align:center;background:#000a;z-index:2;padding:20px}
+  #menu[hidden]{display:none}
+  #items{margin-bottom:6px;color:#cfe3ff}
+  #bag{position:fixed;inset:0;display:grid;place-items:center;background:#0008;z-index:2;overflow:auto}
+  #bag[hidden]{display:none}
+  #bag>div{width:min(560px,92vw);background:#1b222b;border-radius:12px;padding:8px 20px;text-align:center;max-height:94vh;overflow:auto;box-sizing:border-box}
+  #bag-hint:empty{display:none}
+  #bag-hint{color:#ffb267}
+  #recipes{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:8px}
+  #recipes button{display:grid;gap:2px;text-align:left;font-size:13px;padding:10px 12px;background:#ffd23f}
+  #recipes b{font-size:15px}
+  button:disabled{background:#4a525c!important;color:#aab3bd;cursor:default}
+  #goal{white-space:pre-line}
+  #boss{top:84px;left:50%;transform:translateX(-50%);text-align:center;font-weight:700}
+  #boss[hidden]{display:none}
+  #boss .bar{width:min(360px,60vw);margin:6px 0 0}
+  #boss-bar{background:#c77dff}
+  #fresh{margin-top:10px;background:#fff3;color:#fff;font-size:14px;padding:6px 16px}
+  #fresh[hidden]{display:none}
+  button{font:inherit;font-size:18px;padding:10px 28px;border:0;border-radius:8px;background:#ffd23f;color:#111;cursor:pointer}
+  canvas:not(#minimap){cursor:crosshair}
+  #loading{position:fixed;inset:0;display:grid;place-content:center}
+  small{position:fixed;right:8px;bottom:6px;opacity:.8;text-shadow:0 0 3px #000}
+</style>
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}
+</script>
+</head>
+<body>
+<div id="loading">Building the campus…</div>
+<canvas id="minimap" width="180" height="180"></canvas>
+<div id="place" class="box"></div>
+<div id="goal" class="box"></div>
+<div id="message"></div>
+<div id="boss" class="box" hidden>Overlord<div class="bar"><div id="boss-bar"></div></div></div>
+<div id="prompt" class="box"></div>
+<div id="hurt"></div>
+<div id="help" class="box"><div id="items"></div><div id="weapon"></div><div class="bar"><div id="health"></div></div><div class="bar"><div id="stamina"></div></div>WASD: walk · Shift: run · Space: dodge<br>Click: attack · 1 2 3: weapons · R: reload<br>F: use / search · I: inventory · H: snack · G: EMP<br>Q / E: camera · Scroll: zoom · P: pause · M: mute</div>
+<div id="bag" hidden><div>
+  <h2 id="bag-title"></h2><p id="bag-items"></p><p id="bag-hint"></p>
+  <div id="recipes"></div><p><button id="bag-close">Close</button></p>
+</div></div>
+<div id="menu" hidden><h1 id="title"></h1><p id="text"></p><button id="go">Play</button><button id="fresh" hidden>New game</button></div>
+<small>Unofficial fan project · Map © OpenStreetMap contributors (ODbL)</small>
+<script src="map.js"></script>
+<script type="module" src="src/main.js"></script>
+</body>
+</html>
