@@ -1,6 +1,6 @@
 // Weapons, robot camps, robot behaviour and everything that flies or sparks.
 import * as THREE from 'three';
-import { blocked, inBuilding, addSolid, roadSpots } from './world.js';
+import { blocked, addSolid, roadSpots } from './world.js';
 import { findPath, sees, walkable, nearestFree } from './nav.js';
 import { makeActor } from './character.js';
 import { sound } from './audio.js';
@@ -11,18 +11,12 @@ export const WEAPONS = {
   scatter: { label: 'Scatter gun', damage: 9, cooldown: 0.75, mag: 5, reload: 1.7, speed: 28, life: 0.36, pellets: 6, spread: 0.42, noise: 42 },
 };
 const KINDS = {
-  scout:   { hp: 46,  speed: 5.4, walk: 1.8, height: 1.25, tint: '#ffe066', damage: 10, reach: 1.6, windup: 0.28, rest: 0.6 },
-  brute:   { hp: 230, speed: 3.3, walk: 1.3, height: 2.5,  tint: '#ff8a75', damage: 38, reach: 2.5, windup: 0.65, rest: 1.0 },
-  shooter: { hp: 72,  speed: 3.8, walk: 1.5, height: 1.6,  tint: '#8fc7ff', damage: 10, reach: 18,  windup: 0.55, rest: 1.0 },
+  scout:   { hp: 46,  speed: 5.4, walk: 1.8, height: 1.1,  tint: '#ffe066', damage: 10, reach: 1.6, windup: 0.28, rest: 0.6 },
+  brute:   { hp: 230, speed: 3.3, walk: 1.3, height: 1.95, tint: '#ff8a75', damage: 38, reach: 2.5, windup: 0.65, rest: 1.0 },
+  shooter: { hp: 72,  speed: 3.8, walk: 1.5, height: 1.45, tint: '#8fc7ff', damage: 10, reach: 18,  windup: 0.55, rest: 1.0 },
   relay:   { hp: 280, speed: 0,   walk: 0,   height: 3.2,  damage: 0, reach: 0, windup: 1, rest: 1 },
-  boss:    { hp: 2200, speed: 3.4, walk: 1.2, height: 4.8,  tint: '#c77dff', damage: 38, reach: 4.2, windup: 0.9,  rest: 1.0 },
+  boss:    { hp: 2200, speed: 3.4, walk: 1.2, height: 3.6,  tint: '#c77dff', damage: 38, reach: 4.2, windup: 0.9,  rest: 1.0 },
 };
-const CAMPS = [
-  { name: 'Canteen lawn', x: -14, y: 72, bots: ['scout', 'scout', 'scout', 'shooter'] },
-  { name: 'Kohli court', x: 58, y: -18, bots: ['scout', 'scout', 'scout', 'shooter', 'shooter', 'brute', 'brute'] },
-  { name: 'Football ground', x: -55, y: 140, bots: ['relay', 'shooter', 'shooter', 'shooter', 'scout', 'scout', 'scout', 'brute', 'brute'] },
-  { name: 'Guest house', x: -130, y: 20, bots: ['scout', 'shooter', 'brute', 'scout', 'shooter', 'brute', 'scout', 'shooter', 'scout', 'brute'] },
-];
 
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const angleTo = (a, b) => Math.atan2(b.x - a.x, -(b.y - a.y)); // as a model's rotation.y
@@ -30,12 +24,12 @@ const turnToward = (from, to, k) => from + Math.atan2(Math.sin(to - from), Math.
 export function createCombat(scene, player, say, onDestroy) {
   let rescue = null; // set once the pets exist
   const bots = [], bolts = [], sparks = [];
-  const camps = CAMPS.map(c => ({ ...c, ...nearestFree(c.x, c.y, 2), cleared: false, active: false }));
+  const camps = window.MAP.places.camps.map(c => ({ ...c, name: c.n, ...nearestFree(c.x, c.y, 2), cleared: false, active: false }));
   let destroyed = 0, boss = null, bossDown = false, sightRange = 26;
   // roaming patrols all over campus, away from the shelter; they come back some time after being destroyed
-  const patrols = roadSpots(130, 1).filter(p => Math.hypot(p.x - 5, p.y - 48) > 60).map(p => ({ ...p, wait: 0 }));
+  const patrols = roadSpots(130, 1).filter(p => Math.hypot(p.x - window.MAP.places.shelter.x, p.y - window.MAP.places.shelter.y) > 60).map(p => ({ ...p, wait: 0 }));
   function spawnPatrol(slot, i) {
-    const kinds = [['scout', 'scout'], ['scout', 'shooter'], ['shooter', 'shooter'], ['scout', 'brute']][i % 4];
+    const kinds = slot.kinds || [['scout', 'scout'], ['scout', 'shooter'], ['shooter', 'shooter'], ['scout', 'brute']][i % 4];
     kinds.forEach((kind, n) => { const b = spawn(kind, slot, n); b.camp = null; b.patrol = slot; });
     slot.wait = 90;
   }
@@ -77,7 +71,7 @@ export function createCombat(scene, player, say, onDestroy) {
     } };
   }
   function spawn(kind, camp, i) {
-    const K = KINDS[kind], home = nearestFree(camp.x + Math.cos(i * 2.1) * 4, camp.y + Math.sin(i * 2.1) * 4, 0.7);
+    const K = KINDS[kind], spread = camp.indoor ? 0.9 : 4, home = nearestFree(camp.x + Math.cos(i * 2.1) * spread, camp.y + Math.sin(i * 2.1) * spread, camp.indoor ? 0.45 : 0.7);
     const actor = kind === 'relay' ? relayTower() : makeActor('robot', K.height, K.tint);
     if (kind === 'shooter') actor.hold('blaster');
     const ring = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color: '#ff3b30', transparent: true, opacity: 0.8 }));
@@ -231,7 +225,7 @@ export function createCombat(scene, player, say, onDestroy) {
       b.facing = turnToward(b.facing, angleTo(b, b.seen), dt * 8);
       if (b.t <= 0) b.state = 'chase';
     } else if (b.state === 'patrol') {
-      if (b.t <= 0) { b.goal = nearestFree(b.home.x + (Math.random() - 0.5) * 12, b.home.y + (Math.random() - 0.5) * 12, 0.7); b.t = 3 + Math.random() * 4; }
+      if (b.t <= 0) { const span = b.patrol?.indoor ? 3 : 12; b.goal = nearestFree(b.home.x + (Math.random() - 0.5) * span, b.home.y + (Math.random() - 0.5) * span, 0.45); b.t = 3 + Math.random() * 4; }
       if (b.goal && distance(b, b.goal) > 0.6) go(b, b.goal, K.walk, dt);
     } else if (b.state === 'chase') {
       if (!alive || distance(b, b.home) > 100) { b.state = 'patrol'; b.t = 0; b.goal = b.home; return; }
@@ -383,7 +377,7 @@ export function createCombat(scene, player, say, onDestroy) {
           const pet = rescue.followers().find(p => p.state === 'following' && distance(p, s) < 0.45);
           if (pet) { s.life = 0; rescue.hurt(pet, s.damage); }
         }
-        if (s.life > 0 && (inBuilding(s.x, s.y) || blocked(s.x, s.y, 0.02))) { s.life = 0; burst(s.x, s.y, 1, '#cfd8dc', 5, 2); }
+        if (s.life > 0 && blocked(s.x, s.y, 0.1)) { s.life = 0; burst(s.x, s.y, 1, '#cfd8dc', 5, 2); }
       }
       s.life -= dt; s.m.position.set(s.x, 1, -s.y);
       if (s.life <= 0) { scene.remove(s.m); bolts.splice(i, 1); }
@@ -396,7 +390,8 @@ export function createCombat(scene, player, say, onDestroy) {
   }
 
   return {
-    bots, camps, gun, update, attack, reload, reset, activate, spawnBoss, unlock, emp,
+    addPost: (at, kinds) => patrols.push({ x: at.x, y: at.y, kinds, indoor: true, wait: 0 }),
+    patrols, bots, camps, gun, update, attack, reload, reset, activate, spawnBoss, unlock, emp,
     get hunters() { return bots.filter(b => ['alert', 'chase', 'windup'].includes(b.state) && distance(b, player) < 60).length; }, ambush, watch: r => rescue = r,
     get destroyed() { return destroyed; }, set destroyed(n) { destroyed = n; },
     get boss() { return boss; }, get bossDown() { return bossDown; },

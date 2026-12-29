@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BOUNDS, blocked, buildWorld, hidden } from './world.js';
+import { BOUNDS, blocked, outside, floorAt, buildWorld, lineBlocked } from './world.js';
 import { makeActor } from './character.js';
 import { createCombat, WEAPONS } from './combat.js';
 import { createRescue } from './rescue.js';
@@ -8,46 +8,49 @@ import { createMissions } from './missions.js';
 import { createDayNight } from './daynight.js';
 import { loadSave, writeSave, newGame, snapshot, restore } from './save.js';
 import { sound, unlockAudio, toggleMute } from './audio.js';
+import { nearestFree } from './nav.js';
+import { createHints } from './hints.js';
 
 const $ = id => document.getElementById(id);
 const M = window.MAP;
+const PLANNING = new URLSearchParams(location.search).has('plan'); // plan.html reads positions: never draw or save
 const RADIUS = 0.4, WALK = 3, RUN = 6.5, ROLL = 10;
 
-const renderer = new THREE.WebGLRenderer({ antialias: true });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.type = THREE.PCFShadowMap;
+renderer.info.autoReset = false;
 document.body.prepend(renderer.domElement);
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color('#a9d3ef');
-scene.fog = new THREE.Fog('#a9d3ef', 70, 190);
-const hemisphere = new THREE.HemisphereLight('#dcefff', '#55663f', 1.6);
-scene.add(hemisphere);
-const sun = new THREE.DirectionalLight('#fff1d6', 2);
-sun.castShadow = true;
-sun.shadow.mapSize.set(2048, 2048);
-Object.assign(sun.shadow.camera, { left: -45, right: 45, top: 45, bottom: -45, far: 160 });
-sun.shadow.bias = -0.0005;
-scene.add(sun, sun.target);
-
-const camera = new THREE.PerspectiveCamera(45, 1, 0.5, 400);
+const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 1800);
+const campus = await buildWorld(renderer, scene, camera, (p, text) => {
+  document.querySelector('#load-bar div').style.width = `${Math.round(p * 90)}%`;
+  if (text) $('load-text').textContent = `${text}…`;
+});
+$('load-text').textContent = 'Hiding the loot and posting the guards…';
+await new Promise(r => setTimeout(r, 30));
+const TH = campus.TH; // terrain height at a scene position
 function resize() {
-  renderer.setSize(innerWidth, innerHeight);
+  const pr = Math.min(devicePixelRatio, campus.q.pr);
+  renderer.setPixelRatio(pr); renderer.setSize(innerWidth, innerHeight); campus.post.size(innerWidth, innerHeight, pr);
   camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
 }
 addEventListener('resize', resize); resize();
-
-const world = await buildWorld(scene);
-const character = makeActor('hero', 1.75, null, true);
+// everything the game adds from here on moves: it is redrawn into shadows, and set on the terrain at render time
+const addStatic = scene.add.bind(scene);
+scene.add = (...objects) => { for (const o of objects) o.userData.moves = o.userData.game = true; return addStatic(...objects); };
+const character = makeActor('hero', 1.6, null, true);
+character.object.scale.set(0.88, 1, 0.88); // slimmer, to sit well beside the campus's own people
 scene.add(character.object);
 
 // map position: x east, y north
-const player = { x: 10, y: 40, facing: Math.PI, speed: 0, stamina: 1, roll: 0, rx: 0, ry: 0, hp: 100, safe: 0, stride: 0, armour: 0, vx: 0, vy: 0, sneaking: false };
+const player = { ...M.places.start, facing: Math.PI, speed: 0, stamina: 1, roll: 0, rx: 0, ry: 0, hp: 100, safe: 0, stride: 0, armour: 0, vx: 0, vy: 0, sneaking: false, h: 0, vy: 0, lift: 0, air: false };
+player.h = floorAt(player.x, player.y);
 const stats = { bins: 0, labs: 0, earned: 0, spent: 0, deaths: 0, walked: 0, played: 0 };
 const START = { x: player.x, y: player.y };
 let paused = false, firing = false;
-const mouse = new THREE.Vector2(0, 0.3), ray = new THREE.Raycaster(), ground = new THREE.Plane(new THREE.Vector3(0, 1, 0), -1), aim = new THREE.Vector3();
+let aiming = false;
 
 let messageTimer;
 function say(text) {
@@ -55,7 +58,7 @@ function say(text) {
   messageTimer = setTimeout(() => $('message').textContent = '', 3000);
 }
 player.hit = (amount) => {
-  if (player.hp <= 0 || player.roll > 0) return;
+  if (player.hp <= 0 || player.roll > 0 || player.h > 2.5) return; // nothing reaches you upstairs
   const absorbed = Math.min(player.armour, amount * 0.7); // armour takes most of a hit while it lasts
   player.armour -= absorbed;
   player.hp = Math.max(0, player.hp - (amount - absorbed)); player.safe = 0; character.flash(); sound('hurt');
@@ -63,19 +66,22 @@ player.hit = (amount) => {
   if (!player.hp) { firing = false; stats.deaths++; setTimeout(() => show('KNOCKED OUT', 'You lost half your money and parts. Pets that were not home yet are caged again.', 'Get back up'), 1200); }
 };
 function show(title, text, button) {
-  paused = true; firing = false;
+  paused = true; firing = aiming = false; Object.keys(keys).forEach(k => keys[k] = false);
+  document.exitPointerLock?.();
   $('title').textContent = title; $('text').textContent = text; $('go').textContent = button; $('menu').hidden = false;
 }
 $('go').onclick = () => {
   unlockAudio();
-  if (player.hp <= 0) { Object.assign(player, START, { hp: 100, stamina: 1, roll: 0 }); missions.interrupt(); loot.penalty(); rescue.recapture(); combat.reset(); }
+  if (player.hp <= 0) { Object.assign(player, START, { hp: 100, stamina: 1, roll: 0, h: floorAt(START.x, START.y) }); missions.interrupt(); loot.penalty(); rescue.recapture(); combat.reset(); }
   paused = false; $('menu').hidden = true; $('fresh').hidden = true; $('go').blur();
+  lock();
 };
-const view = { yaw: 0, distance: 17 };
+const view = { yaw: 0, pitch: 0.34, distance: 8 };
 // #x,y,yaw,distance in the address starts there (handy for checking places)
 const at = location.hash.slice(1).split(',').map(Number);
 if (at.length >= 2 && at.every(Number.isFinite)) {
-  [player.x, player.y] = at; view.yaw = at[2] || 0; view.distance = at[3] || 17;
+  [player.x, player.y] = at; view.yaw = at[2] || 0; view.distance = at[3] || 8;
+  player.h = floorAt(player.x, player.y);
 }
 const keys = {};
 
@@ -85,8 +91,9 @@ function equip(name) {
   character.hold(name);
 }
 function toggleBag(open = $('bag').hidden) {
-  $('bag').hidden = !open; paused = open; firing = false;
-  if (!open) return;
+  $('bag').hidden = !open; paused = open; firing = aiming = false; Object.keys(keys).forEach(k => keys[k] = false);
+  if (!open) return lock();
+  document.exitPointerLock?.();
   loot.render();
   const gun = combat.gun, minutes = Math.floor(stats.played / 60);
   const rows = [
@@ -94,7 +101,7 @@ function toggleBag(open = $('bag').hidden) {
     ['Weapons', [...gun.owned].map(w => WEAPONS[w].mag ? `${WEAPONS[w].label} ${gun.ammo[w]}+${gun.reserve[w]}` : WEAPONS[w].label).join(', ')],
     ...Object.entries(ITEMS).map(([k, v]) => [v.label, loot.bag[k]]),
     ['Pets home', `${rescue.home} / ${rescue.pets.length}`], ['Bots destroyed', combat.destroyed], ['Times knocked out', stats.deaths],
-    ['Dustbins searched', stats.bins], ['Labs searched', stats.labs], ['Money earned', `₹${stats.earned}`], ['Money spent', `₹${stats.spent}`],
+    ['Dustbins searched', stats.bins], ['Bags searched', stats.bags || 0], ['Labs searched', stats.labs], ['Money earned', `₹${stats.earned}`], ['Money spent', `₹${stats.spent}`],
     ['Distance walked', `${(stats.walked / 1000).toFixed(2)} km`], ['Time played', `${minutes} min`],
   ];
   $('stats').innerHTML = rows.map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('');
@@ -108,7 +115,7 @@ function use() {
 addEventListener('keydown', e => {
   if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault();
   if (e.code === 'Tab' || e.code === 'KeyI') e.preventDefault();
-  if (!$('bag').hidden) { if (['Tab', 'KeyI', 'KeyF', 'Escape'].includes(e.code)) toggleBag(false); return; }
+  if (!$('bag').hidden) { if (['Tab', 'KeyI', 'KeyE', 'Escape'].includes(e.code)) toggleBag(false); return; }
   if (e.code === 'KeyP' || e.code === 'Escape') return paused ? $('go').click() : show('Paused', '', 'Resume');
   if (paused || player.hp <= 0) return;
   if (e.code === 'Digit1') equip('baton');
@@ -117,34 +124,74 @@ addEventListener('keydown', e => {
   if (e.code === 'KeyI' || e.code === 'Tab') toggleBag(true);
   if (e.code === 'KeyH') loot.eat();
   if (e.code === 'KeyC') { player.sneaking = !player.sneaking; say(player.sneaking ? 'Sneaking' : 'Standing'); }
-  if (e.code === 'KeyG') { ray.setFromCamera(mouse, camera); if (ray.ray.intersectPlane(ground, aim)) loot.throwEmp({ x: aim.x, y: -aim.z }); }
+  if (e.code === 'KeyG') loot.throwEmp({ x: player.x + Math.sin(view.yaw) * 8, y: player.y + Math.cos(view.yaw) * 8 });
   if (e.code === 'KeyR') combat.reload();
-  if (e.code === 'KeyF' && !e.repeat) use();
+  if (e.code === 'KeyE' && !e.repeat) use();
+  if (e.code === 'KeyV') view.distance = view.distance < 7 ? 8 : view.distance < 10 ? 12 : 5;
   if (e.code === 'KeyM') say(toggleMute() ? 'Sound off' : 'Sound on');
-  if (e.code === 'Space' && !e.repeat && player.roll <= 0 && player.stamina > 0.25) {
+  if (e.code === 'Space' && !e.repeat && !player.air) { player.lift = 4.6; player.air = true; player.h += 0.05; }
+  if (e.code === 'KeyQ' && !e.repeat && player.roll <= 0 && player.stamina > 0.25) {
     player.roll = 0.35; player.stamina -= 0.25;
     player.rx = Math.sin(player.facing); player.ry = -Math.cos(player.facing);
   }
   keys[e.code] = true;
 });
 addEventListener('keyup', e => keys[e.code] = false);
-addEventListener('blur', () => { firing = false; Object.keys(keys).forEach(k => keys[k] = false); });
-addEventListener('pointermove', e => mouse.set(e.clientX / innerWidth * 2 - 1, 1 - e.clientY / innerHeight * 2));
-renderer.domElement.addEventListener('pointerdown', e => {
-  if (e.button !== 0 || paused || player.hp <= 0) return;
-  unlockAudio(); mouse.set(e.clientX / innerWidth * 2 - 1, 1 - e.clientY / innerHeight * 2);
-  face(); firing = true; combat.attack();
-});
-addEventListener('pointerup', () => firing = false);
-function face() {
-  ray.setFromCamera(mouse, camera);
-  if (ray.ray.intersectPlane(ground, aim)) player.facing = Math.atan2(aim.x - player.x, aim.z + player.y);
-}
-addEventListener('wheel', e => view.distance = THREE.MathUtils.clamp(view.distance + e.deltaY * 0.01, 8, 32), { passive: true });
+addEventListener('blur', () => { firing = aiming = false; Object.keys(keys).forEach(k => keys[k] = false); });
 
+// ---------- mouse look: the pointer is captured while playing, Esc lets it go and pauses ----------
+const canvas = renderer.domElement;
+const locked = () => document.pointerLockElement === canvas;
+let everLocked = false, noLock = false; // where capture is refused outright, dragging looks around instead
+const refused = () => { if (!everLocked) noLock = true; };
+function lock() { if (!noLock && !locked()) canvas.requestPointerLock?.()?.catch?.(refused); }
+document.addEventListener('pointerlockerror', refused);
+document.addEventListener('pointerlockchange', () => {
+  if (locked()) everLocked = true;
+  else if (!paused && $('bag').hidden && player.hp > 0) show('Paused', '', 'Resume');
+});
+addEventListener('mousemove', e => {
+  if (paused || !(locked() || (noLock && e.buttons))) return;
+  view.yaw += e.movementX * 0.0025;
+  view.pitch = THREE.MathUtils.clamp(view.pitch + e.movementY * 0.002, -0.2, 1.2);
+});
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+canvas.addEventListener('mousedown', e => {
+  if (paused || player.hp <= 0) return;
+  unlockAudio();
+  if (!locked() && !noLock) return lock();
+  if (e.button === 2) aiming = true;
+  if (e.button === 0) { face(); firing = true; combat.attack(); }
+});
+addEventListener('mouseup', e => { if (e.button === 0) firing = false; if (e.button === 2) aiming = false; });
+// attacks go where the camera looks
+function face() { player.facing = Math.PI - view.yaw; }
+let wheelAt = 0;
+addEventListener('wheel', e => {
+  if (paused || Math.abs(e.deltaY) < 4 || performance.now() - wheelAt < 200) return;
+  wheelAt = performance.now();
+  const owned = Object.keys(WEAPONS).filter(w => combat.gun.owned.has(w));
+  if (owned.length > 1) equip(owned[(owned.indexOf(combat.gun.weapon) + Math.sign(e.deltaY) + owned.length) % owned.length]);
+}, { passive: true });
+
+// slide along walls as the reference's walker does, climbing steps and stairs
 function move(dx, dy) {
-  if (!blocked(player.x + dx, player.y, RADIUS)) player.x += dx;
-  if (!blocked(player.x, player.y + dy, RADIUS)) player.y += dy;
+  const n = Math.ceil(Math.hypot(dx, dy) / 0.15) || 1;
+  for (let i = 0; i < n; i++) {
+    const q = { x: player.x + dx / n, z: -(player.y + dy / n) };
+    campus.world.resolve(q, 0.3, player.h);
+    if (outside(q.x, -q.z, RADIUS)) return;
+    player.x = q.x; player.y = -q.z;
+    if (!player.air) { const g = floorAt(player.x, player.y, player.h, 0.5); if (Math.abs(g - player.h) < 0.55) player.h = g; }
+  }
+}
+// jumping and falling
+function gravity(dt) {
+  const g = floorAt(player.x, player.y, player.h, 0.3);
+  if (player.air || player.h > g + 0.04) {
+    player.air = true; player.lift -= 13 * dt; player.h += player.lift * dt;
+    if (player.h <= g) { player.h = g; player.lift = 0; player.air = false; }
+  } else player.h = g;
 }
 
 function update(dt) {
@@ -156,12 +203,11 @@ function update(dt) {
   const floor = rescue.has('hamster') ? 55 : 30;
   if (player.safe > 10 && player.hp < floor) player.hp = Math.min(floor, player.hp + 3 * dt);
   stats.played += dt;
-  view.yaw += (!!keys.KeyQ - !!keys.KeyE) * 1.8 * dt;
   const side = !!(keys.KeyD || keys.ArrowRight) - !!(keys.KeyA || keys.ArrowLeft);
   const ahead = !!(keys.KeyW || keys.ArrowUp) - !!(keys.KeyS || keys.ArrowDown);
   // turn keyboard input into map directions, relative to where the camera looks
   const sin = Math.sin(view.yaw), cos = Math.cos(view.yaw);
-  let dx = side * cos - ahead * sin, dy = ahead * cos + side * sin;
+  let dx = side * cos + ahead * sin, dy = ahead * cos - side * sin;
   const len = Math.hypot(dx, dy);
   const running = len > 0 && (keys.ShiftLeft || keys.ShiftRight) && player.stamina > 0;
   if (running) player.sneaking = false;
@@ -184,16 +230,17 @@ function update(dt) {
   player.vx = (player.x - before[0]) / dt; player.vy = (player.y - before[1]) / dt;
   const moved = Math.hypot(player.vx, player.vy);
   stats.walked += moved * dt;
+  gravity(dt);
   character.object.position.set(player.x, 0.08, -player.y);
   const gun = combat.gun, baton = gun.weapon === 'baton';
-  if (player.roll <= 0 && (firing || gun.aiming > 0 || gun.swing > 0)) face();
+  if (player.roll <= 0 && (firing || aiming || gun.aiming > 0 || gun.swing > 0)) face();
   character.object.rotation.y = player.facing;
-  const gait = player.roll > 0 || (player.sneaking && moved < 0.2) ? 'crouch' : moved > 4 ? 'sprint' : moved > 0.2 ? 'walk' : 'idle';
+  const gait = player.air ? 'jump' : player.roll > 0 || (player.sneaking && moved < 0.2) ? 'crouch' : moved > 4 ? 'sprint' : moved > 0.2 ? 'walk' : 'idle';
   const armPose = player.roll > 0 ? null : gun.swing > 0 ? 'attack-melee-right'
-    : !baton && (gun.aiming > 0 || firing) ? 'holding-right-shoot' : !baton ? 'holding-right' : null;
+    : !baton && (gun.aiming > 0 || firing || aiming) ? 'holding-right-shoot' : !baton ? 'holding-right' : null;
   character.pose(gait, { speed: gait === 'walk' ? moved / 2.6 : gait === 'sprint' ? moved / 5.5 : 1, armPose });
   character.update(dt);
-  if (moved > 0.5 && !player.sneaking && player.roll <= 0 && (player.stride += moved * dt) > 1.3) { player.stride = 0; sound('step'); }
+  if (moved > 0.5 && !player.air && !player.sneaking && player.roll <= 0 && (player.stride += moved * dt) > 1.3) { player.stride = 0; sound('step'); }
   combat.sightRange = 26 - clock.night * 8; // bots see less after dark
   combat.update(dt, firing);
   loot.update(dt, rescue.has('dog'));
@@ -205,22 +252,66 @@ function update(dt) {
   if ((sinceSave += dt) > 5) save();
 }
 
-const eye = new THREE.Vector3(), look = new THREE.Vector3();
-let pitch = 0.86; // radians above the horizon
+// third person: behind the player, pulled in by walls, low enough indoors to stay under the ceiling
+const eye = new THREE.Vector3(), look = new THREE.Vector3(), want = new THREE.Vector3(), spot = { x: 0, y: 0 };
+let reach = 1, inside = false;
+// how much of the way from the player to the wanted camera spot is free of walls
+function clearance(pitch, distance) {
+  want.set(player.x - Math.sin(view.yaw) * Math.cos(pitch) * distance, look.y + Math.sin(pitch) * distance, -player.y + Math.cos(view.yaw) * Math.cos(pitch) * distance);
+  for (let i = 1; i <= 24; i++) {
+    eye.lerpVectors(look, want, i / 24);
+    spot.x = eye.x; spot.y = -eye.z;
+    if (lineBlocked(player, spot, eye.y - TH(eye.x, eye.z))) return Math.max(0.2, (i - 1.5) / 24);
+  }
+  return 1;
+}
 function follow(dt, snap) {
-  const reach = view.distance, at = p => ({ x: player.x - Math.sin(view.yaw) * reach * Math.cos(p), y: player.y - Math.cos(view.yaw) * reach * Math.cos(p), height: reach * Math.sin(p) + 1 });
-  const want = hidden(player, at(0.86)) ? (hidden(player, at(1.15)) ? 1.45 : 1.15) : 0.86;
-  pitch = THREE.MathUtils.damp(pitch, want, snap ? 1000 : 5, snap ? 1 : dt);
-  const c = at(pitch);
-  eye.set(c.x, c.height, -c.y);
-  camera.position.lerp(eye, snap ? 1 : 1 - Math.exp(-dt * 9));
-  look.set(camera.position.x - Math.sin(view.yaw) * reach * Math.cos(pitch), 1, camera.position.z - Math.cos(view.yaw) * reach * Math.cos(pitch));
+  const base = TH(player.x, -player.y) + player.h;
+  const distance = inside ? Math.min(view.distance, 3.4) : aiming ? view.distance * 0.6 : view.distance, pitch = inside ? Math.min(view.pitch, 0.4) : view.pitch;
+  look.set(player.x, base + 1.45, -player.y);
+  const clear = clearance(pitch, distance);
+  reach = snap || clear < reach ? clear : THREE.MathUtils.damp(reach, clear, 4, dt);
+  camera.position.lerpVectors(look, want, reach);
+  // pulled in close by a wall: look over your own head instead of into the back of it
+  const close = Math.max(0, 3 - reach * distance);
+  camera.position.y += close * 0.4; look.y += close * 0.25;
+  character.object.visible = reach * distance > 1.9; // otherwise your own head fills the screen
+  if (inside) camera.position.y = Math.min(camera.position.y, base + 2.7);
+  camera.position.y = Math.max(camera.position.y, TH(camera.position.x, camera.position.z) + 0.3);
+  look.y += 0.7; // keeps the crosshair above your head
   camera.lookAt(look);
-  sun.position.set(player.x, 0, -player.y).add(clock.offset);
-  sun.target.position.set(player.x, 0, -player.y);
+  const fov = aiming ? 45 : 60;
+  if (Math.abs(camera.fov - fov) > 0.1) { camera.fov = snap ? fov : THREE.MathUtils.damp(camera.fov, fov, 12, dt); camera.updateProjectionMatrix(); }
 }
 
-// ---------- minimap: drawn once, then cropped around the player ----------
+// ---------- drawing ----------
+// the game runs on a flat plane; lift what it added onto the terrain and floors just while drawing
+const lifted = [];
+let time = 0;
+function render(dt) {
+  time += dt; campus.U.time.value = time;
+  const p = camera.position, floor = p.y - TH(p.x, p.z);
+  let block = null;
+  if (inside) block = campus.plan.find(b => b.floors.length && campus.fl[b.id].title === placeName) || null;
+  camera.updateMatrixWorld();
+  campus.updateLod(campus.L, campus.plan, p, floor, block);
+  campus.palIn.visible = Math.hypot(p.x + 320, p.z - 55) < 145;
+  campus.forest.update(p, camera, floor);
+  campus.ground.grass.update(p, camera);
+  campus.sky.update(camera, time);
+  campus.extra.tick.forEach(f => f(time, p));
+  campus.people.update(time, dt, walker.p, camera);
+  for (const o of scene.children) if (o.userData.game && !o.isLight) {
+    const mine = o === character.object;
+    const up = TH(o.position.x, o.position.z) + (mine ? player.h : floorAt(o.position.x, -o.position.z));
+    o.position.y += up; lifted.push(o, o.position.y - up);
+  }
+  renderer.info.reset();
+  campus.post.render(1 + (inside ? 0.06 : 0) + 0.55 * clock.night, time);
+  for (let i = 0; i < lifted.length; i += 2) lifted[i].position.y = lifted[i + 1];
+  lifted.length = 0;
+}
+
 // ---------- radar: the campus drawn once, then cropped around the player ----------
 const [X0, X1, Y0, Y1] = BOUNDS;
 const map = document.createElement('canvas'); map.width = X1 - X0; map.height = Y1 - Y0;
@@ -235,12 +326,13 @@ const map = document.createElement('canvas'); map.width = X1 - X0; map.height = 
   g.fillStyle = '#b08d70'; for (const b of M.buildings) { path(b.r); g.fill('evenodd'); }
   g.fillStyle = '#3b86b8'; for (const w of M.water) { path([w]); g.fill(); }
   g.strokeStyle = '#2b2b2b'; g.lineWidth = 1.5; for (const w of M.walls) line(w.p);
+  g.strokeStyle = '#ff4030'; g.lineWidth = 3; for (const r of M.boundary) line([...r, r[0]]);
 }
 const RW = 240, RH = 170, mini = $('minimap').getContext('2d');
 function radar() {
   mini.clearRect(0, 0, RW, RH);
   mini.save();
-  mini.translate(RW / 2, RH / 2); mini.rotate(view.yaw); mini.scale(1.3, 1.3);
+  mini.translate(RW / 2, RH / 2); mini.rotate(-view.yaw); mini.scale(1.3, 1.3);
   mini.drawImage(map, -(player.x - X0), -(Y1 - player.y));
   const dot = (p, color, r) => {
     mini.fillStyle = color; mini.strokeStyle = '#000'; mini.beginPath(); mini.arc(p.x - player.x, player.y - p.y, r, 0, 7); mini.fill(); mini.stroke();
@@ -248,7 +340,7 @@ function radar() {
   // places far away stay on the edge of the radar
   const rim = p => { const k = Math.min(1, 58 / Math.hypot(p.x - player.x, p.y - player.y)); return { x: player.x + (p.x - player.x) * k, y: player.y + (p.y - player.y) * k }; };
   const letter = (p, text, color) => {
-    mini.save(); mini.translate(p.x - player.x, player.y - p.y); mini.rotate(-view.yaw);
+    mini.save(); mini.translate(p.x - player.x, player.y - p.y); mini.rotate(view.yaw);
     mini.fillStyle = color; mini.fillRect(-6, -6, 12, 12); mini.fillStyle = '#fff'; mini.font = 'bold 9px system-ui';
     mini.textAlign = 'center'; mini.textBaseline = 'middle'; mini.fillText(text, 0, 1); mini.restore();
   };
@@ -266,18 +358,22 @@ function radar() {
   }
   if (combat.boss && combat.boss.state !== 'dead') dot(rim(combat.boss), '#c77dff', 7);
   mini.restore();
-  mini.save(); mini.translate(RW / 2, RH / 2); mini.rotate(Math.PI - player.facing + view.yaw);
+  mini.save(); mini.translate(RW / 2, RH / 2); mini.rotate(Math.PI - player.facing - view.yaw);
   mini.fillStyle = '#fff'; mini.strokeStyle = '#000';
   mini.beginPath(); mini.moveTo(0, -8); mini.lineTo(6, 7); mini.lineTo(0, 3); mini.lineTo(-6, 7); mini.closePath(); mini.fill(); mini.stroke();
   mini.restore();
 }
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
-const named = M.buildings.filter(b => b.n).flatMap(b => b.r[0].map(p => ({ x: p[0], y: p[1], n: b.n })));
-
+const walker = { p: new THREE.Vector3(), yaw: 0 };
+const where = campus.locate({ plan: campus.plan, fl: campus.fl, places: campus.places, named: campus.named, w: campus.w, pal: campus.pal, pl: walker });
+let placeName = '';
 let hudTick = 0;
 function hud(now) {
   radar();
   $('health').style.width = `${player.hp}%`;
+  $('health').style.background = player.hp > 60 ? '#53c653' : player.hp > 30 ? '#ffb020' : '#ff3b30';
+  $('health-text').textContent = Math.ceil(player.hp);
+  $('armour-text').textContent = Math.ceil(player.armour);
   $('armour').style.width = `${player.armour}%`;
   $('stamina').style.width = `${player.stamina * 100}%`;
   $('low').style.opacity = player.hp > 0 && player.hp < 30 ? 0.35 + Math.sin(now / 200) * 0.25 : 0;
@@ -288,19 +384,19 @@ function hud(now) {
   $('money').textContent = `₹${String(loot.wallet.money).padStart(6, '0')}`;
   $('weapon').textContent = W.label;
   $('ammo').textContent = !W.mag ? '' : gun.reloading ? 'reloading…' : `${gun.ammo[gun.weapon]} / ${gun.reserve[gun.weapon]}`;
-  const stars = Math.min(5, Math.ceil(combat.hunters / 2));
-  $('wanted').innerHTML = '★'.repeat(stars) + `<i>${'★'.repeat(5 - stars)}</i>`;
   $('items').innerHTML = Object.entries(ITEMS).map(([k, v]) => `<div title="${v.label}" class="${loot.bag[k] ? '' : 'none'}">${v.icon}<b>${loot.bag[k]}</b></div>`).join('');
-  $('tally').textContent = `Pets ${rescue.home}/${rescue.pets.length} · Bots destroyed ${combat.destroyed}${player.sneaking ? ' · SNEAKING' : ''}`;
-  $('goal').textContent = missions.objective();
   const boss = combat.boss, fighting = boss && boss.state !== 'dead' && boss.state !== 'patrol';
   $('boss').hidden = !fighting;
   if (fighting) $('boss-bar').style.width = `${Math.max(0, boss.hp / boss.K.hp * 100)}%`;
-  let near = '', best = 30;
-  for (const p of named) { const d = distance(p, player); if (d < best) { best = d; near = p.n; } }
-  $('place').textContent = near;
+  walker.p.set(player.x, player.h, -player.y); walker.yaw = player.facing + Math.PI;
+  const here = where();
+  inside = !!here.inside; placeName = here.n;
+  $('place').textContent = here.inside && here.d ? `${here.n} · ${here.d}` : here.n;
   const act = player.hp > 0 && (rescue.actionable() || loot.actionable());
   $('prompt').textContent = act ? act.text : '';
+  const tip = hints.near();
+  $('hint').hidden = !tip;
+  if (tip) { $('hint-title').textContent = tip.title; $('hint-text').textContent = tip.text; }
 }
 
 const combat = createCombat(scene, player, say, bot => loot.drop(bot));
@@ -308,30 +404,36 @@ const rescue = createRescue(scene, player, combat, say);
 combat.watch(rescue);
 const loot = createLoot(scene, player, combat, rescue.shelter, stats, say);
 const missions = createMissions({ combat, rescue, loot, player, say });
-const clock = createDayNight(scene, sun, hemisphere, world.lamps);
+const hints = createHints(scene, { combat, loot, rescue, player });
+const clock = createDayNight(scene, campus);
 const game = { player, clock, combat, rescue, loot, missions, stats };
 const saved = loadSave();
 if (saved) restore(saved, game);
+// the map may have been edited since the game was saved
+if (outside(player.x, player.y, RADIUS)) Object.assign(player, nearestFree(START.x, START.y, 1));
+player.h = floorAt(player.x, player.y, player.h);
 combat.reset(); // patrols, plus the camps that are open
 missions.refresh();
 let sinceSave = 0;
-function save() { sinceSave = 0; if (player.hp > 0) writeSave(snapshot(game)); }
+function save() { sinceSave = 0; if (!PLANNING && player.hp > 0) writeSave(snapshot(game)); }
 addEventListener('pagehide', save);
 addEventListener('visibilitychange', () => document.hidden && save());
 equip(saved?.weapon || 'baton');
 clock.update(0, player);
 follow(0, true);
 $('loading').remove();
-show('Campus Pet Rescue', 'Rogue bots have caged the campus pets. Break up their camps and walk the pets to the shelter.', saved ? 'Continue' : 'Play');
+document.body.classList.remove('loading');
+document.title = M.places.title;
+show(M.places.title, M.places.intro, saved ? 'Continue' : 'Play');
 $('fresh').hidden = !saved;
 $('fresh').onclick = () => { if (confirm('Erase your saved progress and start again?')) newGame(); };
 let last = performance.now();
-renderer.setAnimationLoop(now => {
+if (!PLANNING) renderer.setAnimationLoop(now => {
   const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000)); last = now;
   if (!paused) { update(dt); clock.update(dt, player); }
   follow(dt);
   hud(now);
-  renderer.render(scene, camera);
+  render(dt);
 });
 // handle for checking the game from the browser console
-window.game = { ...game, view, camera };
+window.game = { ...game, view, camera, hints, locate: (x, y) => { walker.p.set(x, floorAt(x, y), -y); return where().n; } };

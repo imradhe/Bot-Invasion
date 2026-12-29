@@ -35,5 +35,11 @@ for key, f in floors.items():
     for i in range(low, len(f['floors'])):  # towers above
         for poly in f['floors'][i]['shape']:
             m['parts'].append({'l': round((f['base'] + (i + 1) * f['H']) / 3.2, 2), 'm': round((f['base'] + i * f['H']) / 3.2, 2), 'k': 'yes', 'r': [place(r) for r in poly]})
+# Keep the boundary and game places already in the output (edited with editor.html). Other map edits are overwritten.
+try:
+    old = json.loads(open(sys.argv[2]).read().split('window.MAP=', 1)[1].strip().rstrip(';'))
+    m.update({k: old[k] for k in ('boundary', 'places') if k in old})
+except (OSError, IndexError):
+    pass
 open(sys.argv[2], 'w').write('// Campus map from OpenStreetMap, (c) OpenStreetMap contributors, ODbL. Via github.com/jupist/iiith3d\nwindow.MAP=' + json.dumps(m, separators=(',', ':')) + ';\n')
 print({k: len(v) for k, v in m.items()})

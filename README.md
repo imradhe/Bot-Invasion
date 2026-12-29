@@ -25,7 +25,7 @@ Then open <http://localhost:8000>.
 
 ## Controls
 
-WASD / arrows walk, Shift runs, C sneaks, Space rolls, click attacks, 1 / 2 / 3 weapons, R reloads, F uses, searches or buys, H eats, G throws an EMP, Tab opens stats and inventory, Q / E turn the camera, scroll zooms, P pauses, M mutes.
+Mouse looks around, WASD / arrows move, Shift sprints, Space jumps, C crouches, Q dodges, E interacts. Left click attacks, right click aims, 1 / 2 / 3 or the wheel switch weapons, R reloads, H eats, G throws an EMP, V changes camera distance, Tab opens stats and inventory, Esc pauses, M mutes.
 
 ## Art
 
@@ -34,3 +34,15 @@ Characters and weapons are from Kenney's [Mini Characters](https://kenney.nl/ass
 ## Credits
 
 The map is built by `tools/mkmap.py`. The ground mask `assets/ground.webp` is from the reference project. Map data © OpenStreetMap contributors, [ODbL](https://www.openstreetmap.org/copyright), trimmed from [jupist/iiith3d](https://github.com/jupist/iiith3d). Rendering: [three.js](https://threejs.org) (MIT).
+
+## Editing the map
+
+```bash
+python3 tools/editor_server.py
+```
+
+Then open <http://127.0.0.1:8765/editor.html>. Draw the campus boundary, edit buildings, roads, places and names, and press **Save to game**. Each save keeps the previous map in `backups/`. Commit `map.js` to publish.
+
+## The campus
+
+The 3D campus (`vendor/iiith3d`, `data/`, and the generated `src/campus.js`) is from [jupist/iiith3d](https://github.com/jupist/iiith3d); see its CREDITS.md for sources and photo licences. It has no licence of its own, so ask its author before redistributing. `map.js` now only supplies the radar, game places and boundary; editing its buildings or roads does not change the 3D world.

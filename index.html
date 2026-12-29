@@ -8,7 +8,6 @@
 <style>
   html,body{margin:0;height:100%;overflow:hidden;background:#111;font:14px system-ui,sans-serif;color:#fff}
   canvas{display:block}
-  canvas:not(#minimap){cursor:crosshair}
   .box{position:fixed;background:#000a;border-radius:8px;padding:8px 12px;pointer-events:none}
   .hud{position:fixed;pointer-events:none;text-shadow:-1px -1px 0 #000,1px -1px 0 #000,-1px 1px 0 #000,1px 1px 0 #000,0 2px 4px #000}
   #radar{left:14px;bottom:14px;width:246px;background:#000c;border:3px solid #000c;border-radius:10px;overflow:hidden}
@@ -23,16 +22,23 @@
   #money{font:800 28px ui-monospace,monospace;color:#7ddc6f}
   #weapon{font-weight:800;font-size:17px}
   #ammo{font:700 20px ui-monospace,monospace}
-  #wanted{font-size:24px;color:#fff;letter-spacing:2px}
-  #wanted i{font-style:normal;color:#0006}
+  #vitals{left:50%;bottom:26px;transform:translateX(-50%);width:min(340px,40vw);font-weight:800;font-size:12px;letter-spacing:1px}
+  .vital{margin-top:4px}
+  .vital span{display:flex;justify-content:space-between}
+  .vital .bar{border:2px solid #000c;border-radius:5px;overflow:hidden}
+  .vital .bar.big{height:18px}
+  #health-text{font-size:16px}
+  #cross{position:fixed;left:50%;top:50%;width:6px;height:6px;margin:-3px;border-radius:50%;background:#fffd;box-shadow:0 0 3px #000;pointer-events:none}
+  #hint{right:14px;top:150px;width:260px;border-left:5px solid #ffd23f}
+  #hint[hidden]{display:none}
+  #hint b{font-size:16px;color:#ffd23f}
+  #hint p{margin:6px 0 0;line-height:1.4}
   #items{right:14px;bottom:44px;display:flex;gap:6px}
   #items div{background:#000b;border-radius:8px;padding:5px 7px;font-size:20px;min-width:30px;text-align:center}
   #items b{display:block;font-size:13px}
   #items .none{opacity:.4}
   #place{right:16px;bottom:16px;font-size:18px;font-weight:700;font-style:italic}
-  #goal{white-space:pre-line}
-  #tally{font-size:12px;opacity:.9}
-  #prompt{bottom:120px;left:50%;transform:translateX(-50%);font-size:18px;font-weight:600;text-align:center}
+  #prompt{bottom:130px;left:50%;transform:translateX(-50%);font-size:18px;font-weight:600;text-align:center}
   #prompt:empty{display:none}
   #message{position:fixed;top:22%;width:100%;text-align:center;font-size:24px;font-weight:700;text-shadow:0 2px 8px #000;pointer-events:none}
   #boss{top:96px;left:50%;transform:translateX(-50%);text-align:center;font-weight:700}
@@ -58,28 +64,36 @@
   #recipes{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px}
   #recipes button{display:grid;gap:2px;text-align:left;font-size:13px;padding:8px 10px}
   #recipes b{font-size:15px}
-  #loading{position:fixed;inset:0;display:grid;place-content:center}
+  #loading{position:fixed;inset:0;z-index:5;display:grid;place-content:center;justify-items:center;gap:14px;background:radial-gradient(circle at 50% 35%,#1d3a2c,#0c120f)}
+  #loading h1{margin:0;font-size:38px}
+  #load-bar{width:min(360px,70vw);height:10px;border-radius:5px;background:#ffffff22;overflow:hidden}
+  #load-bar div{height:100%;width:3%;background:#ffd23f;transition:width .3s}
+  #load-text{opacity:.8}
+  body.loading canvas,body.loading .hud,body.loading .box,body.loading #prompt,body.loading #cross{visibility:hidden}
   small{position:fixed;left:270px;bottom:4px;opacity:.7;font-size:11px;text-shadow:0 0 3px #000}
   @media (max-width:700px){small{left:8px;bottom:auto;top:100%;}#items{bottom:240px}}
 </style>
 <script type="importmap">
-{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.188.0/examples/jsm/"}}
 </script>
 </head>
-<body>
-<div id="loading">Building the campus…</div>
+<body class="loading">
+<div id="loading" role="status"><h1>Campus Pet Rescue</h1><div id="load-bar"><div></div></div><div id="load-text">Fetching the campus</div></div>
 <div id="low"></div>
 <div id="hurt"></div>
 <div id="radar" class="hud">
   <canvas id="minimap" width="240" height="170"></canvas>
-  <div class="bar"><div id="health"></div></div>
-  <div class="bar"><div id="armour"></div></div>
-  <div class="bar"><div id="stamina"></div></div>
 </div>
-<div id="status" class="hud"><div id="clock"></div><div id="money"></div><div id="weapon"></div><div id="ammo"></div><div id="wanted"></div></div>
+<div id="status" class="hud"><div id="clock"></div><div id="money"></div><div id="weapon"></div><div id="ammo"></div></div>
+<div id="vitals" class="hud">
+  <div class="vital"><span>HEALTH <b id="health-text">100</b></span><div class="bar big"><div id="health"></div></div></div>
+  <div class="vital"><span>ARMOUR <b id="armour-text">0</b></span><div class="bar"><div id="armour"></div></div></div>
+  <div class="vital"><span>STAMINA</span><div class="bar"><div id="stamina"></div></div></div>
+</div>
+<div id="cross"></div>
+<div id="hint" class="box" hidden><b id="hint-title"></b><p id="hint-text"></p></div>
 <div id="items" class="hud"></div>
 <div id="place" class="hud"></div>
-<div class="box" id="goal-box" style="top:12px;left:12px;max-width:300px"><div id="goal"></div><div id="tally"></div></div>
 <div id="prompt" class="box"></div>
 <div id="message"></div>
 <div id="boss" class="box" hidden>Overlord<div class="bar"><div id="boss-bar"></div></div></div>
@@ -89,7 +103,7 @@
 </div></div>
 <div id="menu" hidden>
   <h1 id="title"></h1><p id="text"></p>
-  <p id="controls">WASD walk · Shift run · C sneak · Space dodge · Click attack · 1 2 3 weapons · R reload<br>F use / search / buy · H eat · G EMP · Tab stats and inventory · Q E camera · Scroll zoom · P pause · M mute</p>
+  <p id="controls">Mouse look · WASD move · Shift sprint · Space jump · C crouch · Q dodge · E interact<br>Left click attack · Right click aim · 1 2 3 or wheel weapons · R reload · H eat · G EMP · V camera distance · Tab inventory · Esc pause · M mute</p>
   <button id="go">Play</button><button id="fresh" hidden>New game</button>
 </div>
 <small>Unofficial fan project · Map © OpenStreetMap contributors (ODbL)</small>

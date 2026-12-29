@@ -16,7 +16,7 @@ export function newGame() {
 
 export function snapshot({ player, clock, combat, rescue, loot, missions, stats }) {
   return {
-    player: { x: player.x, y: player.y, hp: player.hp, armour: player.armour },
+    player: { x: player.x, y: player.y, h: player.h, hp: player.hp, armour: player.armour },
     money: loot.wallet.money,
     ammo: combat.gun.ammo,
     reserve: combat.gun.reserve,

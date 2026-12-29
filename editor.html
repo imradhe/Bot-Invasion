@@ -1,0 +1,394 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Campus map editor</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;font:13px system-ui,sans-serif;background:#1b1f24;color:#eee}
+  body{display:grid;grid-template-columns:270px 1fr}
+  aside{overflow:auto;padding:10px;box-sizing:border-box;height:100vh;border-right:1px solid #000}
+  canvas{display:block;width:100%;height:100vh;cursor:crosshair;touch-action:none}
+  h3{margin:12px 0 6px;font-size:12px;text-transform:uppercase;opacity:.6}
+  button,input,select,textarea{font:inherit;color:#eee;background:#2b323b;border:1px solid #444d59;border-radius:5px;padding:4px 7px;box-sizing:border-box}
+  button{cursor:pointer}
+  button.on{background:#ffd23f;color:#111}
+  .row{display:flex;flex-wrap:wrap;gap:4px}
+  label{display:block;margin:3px 0}
+  label.field input,label.field select,label.field textarea{display:block;width:100%;margin-top:2px}
+  #save{width:100%;background:#2e8b57;font-weight:700;padding:8px}
+  #status{min-height:1.4em;color:#ffd23f}
+  #help{opacity:.7;line-height:1.45}
+</style>
+</head>
+<body>
+<aside>
+  <button id="save">Save to game</button>
+  <div class="row" style="margin-top:4px"><button id="undo">Undo</button><button id="redo">Redo</button><button id="download">Download map.js</button></div>
+  <div id="status"></div>
+  <h3>Tool</h3><div class="row" id="tools"></div>
+  <p id="help"></p>
+  <h3>Selected</h3><div id="props"></div>
+  <h3>Find a name</h3><input id="find" list="names" placeholder="Building, canteen, camp…" style="width:100%"><datalist id="names"></datalist>
+  <h3>Show</h3><div id="layers"></div>
+  <h3>Game texts and prices</h3><div id="game"></div>
+</aside>
+<canvas></canvas>
+<script src="map.js"></script>
+<script>
+const M = window.MAP, P = M.places, [X0, X1, Y0, Y1] = M.bounds;
+const $ = id => document.getElementById(id);
+const C = document.querySelector('canvas'), g = C.getContext('2d');
+const SURF = { asphalt: '#55575c', concrete: '#aaa79f', paver: '#b09a85', dirt: '#a9805a' };
+const KINDS = ['generic', 'academic', 'nab', 'palash', 'kadamba', 'bakul', 'tower', 'villa', 'quarters', 'campus', 'mess', 'guest', 'stadium', 'arena', 'kiosk', 'construction', 'shed', 'small'];
+const BOTS = ['scout', 'shooter', 'brute', 'relay'];
+
+let view = { s: 1, ox: 0, oy: 0 }, tool = 'select', sel = null, draft = [], drag = null, dirty = false;
+const X = x => view.ox + x * view.s, Y = y => view.oy - y * view.s;
+const world = e => [round((e.offsetX - view.ox) / view.s), round((view.oy - e.offsetY) / view.s)];
+const round = v => Math.round(v * 10) / 10;
+
+// ---------- what can be selected ----------
+// every object is described as: its list, its index in that list, and its rings of points
+const LISTS = {
+  building: { list: () => M.buildings, rings: o => o.r, closed: true },
+  part: { list: () => M.parts, rings: o => o.r, closed: true },
+  water: { list: () => M.water, rings: o => [o], closed: true },
+  pitch: { list: () => M.pitches, rings: o => [o.p], closed: true },
+  road: { list: () => M.roads, rings: o => [o.p], closed: false },
+  wall: { list: () => M.walls, rings: o => [o.p], closed: false },
+  kerb: { list: () => M.kerbs, rings: o => [o], closed: false },
+  park: { list: () => M.park, rings: o => o, closed: true },
+  boundary: { list: () => M.boundary, rings: o => [o], closed: true },
+  ...Object.fromEntries(Object.keys(SURF).map(k => [k, { list: () => M.surf[k] ||= [], rings: o => o, closed: true }])),
+};
+const POINTS = { tree: () => M.trees, lamp: () => M.lamps, bench: () => M.benches, car: () => M.cars, bike: () => M.bikes };
+const NEW_POINT = { tree: (x, y) => [x, y, 4, 8, 0], lamp: (x, y) => [x, y], bench: (x, y) => [x, y, 0], car: (x, y) => [x, y, 0, 0], bike: (x, y) => [x, y, 0] };
+const POINT_COLOR = { tree: '#1f4d2bcc', lamp: '#ffe36b', bench: '#8a4b1f', car: '#d33', bike: '#222' };
+const PLACE_COLOR = { start: '#ffffff', shelter: '#2ecc71', bench: '#ff8c42', canteens: '#ff5a4d', labs: '#59d0ff', camps: '#d08bff' };
+const places = () => [
+  ...['start', 'shelter', 'bench'].map(k => ({ type: k, o: P[k], name: { start: 'Player start', shelter: 'Pet shelter', bench: 'Workbench' }[k] })),
+  ...['canteens', 'labs', 'camps'].flatMap(k => P[k].map((o, i) => ({ type: k, o, i, name: o.n }))),
+];
+
+const layers = {};
+for (const [k, name, shown] of [['boundary', 'Campus boundary', 1], ['places', 'Game places', 1], ['names', 'Building names', 1], ['building', 'Buildings', 1], ['road', 'Roads and paths', 1],
+  ['ground', 'Paved and bare areas', 1], ['wall', 'Walls, fences, kerbs', 1], ['pitch', 'Pitches and water', 1], ['tree', 'Trees', 0], ['things', 'Lamps, benches, vehicles', 0]]) {
+  layers[k] = !!shown;
+  const l = document.createElement('label'); l.innerHTML = `<input type="checkbox" ${shown ? 'checked' : ''}> ${name}`;
+  l.firstChild.onchange = e => { layers[k] = e.target.checked; sel = null; panel(); draw(); }; $('layers').append(l);
+}
+const layerOf = t => t in SURF || t === 'park' ? 'ground' : t === 'kerb' ? 'wall' : t === 'water' ? 'pitch' : t === 'part' ? 'building' : ['lamp', 'bench', 'car', 'bike'].includes(t) ? 'things' : t;
+const shown = t => layers[layerOf(t)];
+
+// ---------- drawing ----------
+function path(rings, closed) {
+  g.beginPath();
+  for (const r of rings) { r.forEach((p, i) => g[i ? 'lineTo' : 'moveTo'](X(p[0]), Y(p[1]))); if (closed) g.closePath(); }
+}
+function text(t, x, y, color = '#fff', size = 12) {
+  g.font = `bold ${size}px system-ui`; g.textAlign = 'center'; g.lineWidth = 3; g.strokeStyle = '#000'; g.lineJoin = 'round';
+  g.strokeText(t, X(x), Y(y)); g.fillStyle = color; g.fillText(t, X(x), Y(y));
+}
+const middle = r => [r.reduce((a, p) => a + p[0], 0) / r.length, r.reduce((a, p) => a + p[1], 0) / r.length];
+const fill = (rings, color, stroke) => { path(rings, true); g.fillStyle = color; g.fill('evenodd'); if (stroke) { g.strokeStyle = stroke; g.lineWidth = 1; g.stroke(); } };
+const stroke = (pts, color, width, closed = false) => { path([pts], closed); g.strokeStyle = color; g.lineWidth = width; g.stroke(); };
+
+function draw() {
+  const s = view.s;
+  g.fillStyle = '#1b1f24'; g.fillRect(0, 0, C.width, C.height);
+  g.fillStyle = '#62854a'; g.fillRect(X(X0), Y(Y1), (X1 - X0) * s, (Y1 - Y0) * s);
+  g.lineCap = g.lineJoin = 'round';
+  if (layers.ground) { for (const k in M.surf) M.surf[k].forEach(r => fill(r, SURF[k])); M.park.forEach(r => fill(r, SURF.dirt)); }
+  if (layers.road) M.roads.forEach(r => stroke(r.p, SURF[r.s], Math.max(1, r.w * s)));
+  if (layers.pitch) { M.pitches.forEach(p => p.k !== 'swimming_pool' && fill([p.p], '#7fae5a', '#fff')); M.water.forEach(w => fill([w], '#3b86b8')); }
+  if (layers.building) {
+    M.buildings.forEach(b => fill(b.r, b.k === 'academic' ? '#c4785c' : '#d6c3a5', '#5a4632'));
+    g.setLineDash([4, 3]); M.parts.forEach(b => { path(b.r, true); g.strokeStyle = '#5a4632'; g.lineWidth = 1; g.stroke(); }); g.setLineDash([]);
+  }
+  if (layers.wall) { M.kerbs.forEach(k => stroke(k, '#b5402f', Math.max(1, .3 * s))); M.walls.forEach(w => stroke(w.p, w.k === 'wall' ? '#111' : '#666', Math.max(1, .4 * s))); }
+  for (const [type, list] of Object.entries(POINTS)) if (shown(type)) {
+    g.fillStyle = POINT_COLOR[type];
+    for (const p of list()) {
+      const r = type === 'tree' ? Math.min(p[2] * .6, 3.4) : type === 'car' ? 1.4 : .6;
+      g.beginPath(); g.arc(X(p[0]), Y(p[1]), Math.max(1.5, r * s), 0, 7); g.fill();
+    }
+  }
+  if (layers.names) for (const b of M.buildings) if (b.n && s > .9) text(b.n, ...middle(b.r[0]), '#fff', 11);
+  if (layers.boundary) M.boundary.forEach(r => { fill([r], '#ff403014'); stroke(r, '#ff4030', 3, true); });
+  if (layers.places) for (const p of places()) {
+    g.beginPath(); g.arc(X(p.o.x), Y(p.o.y), 7, 0, 7); g.fillStyle = PLACE_COLOR[p.type]; g.fill(); g.strokeStyle = '#000'; g.lineWidth = 2; g.stroke();
+    if (s > .8) text(p.name, p.o.x, p.o.y - 16 / s, PLACE_COLOR[p.type], 11);
+  }
+  // selection with its corner handles
+  if (sel?.kind === 'shape') {
+    const L = LISTS[sel.type];
+    for (const ring of L.rings(sel.o)) {
+      stroke(ring, '#00e5ff', 2, L.closed);
+      for (const p of ring) { g.fillStyle = '#00e5ff'; g.fillRect(X(p[0]) - 3.5, Y(p[1]) - 3.5, 7, 7); }
+      for (let i = 0; i < ring.length - (L.closed ? 0 : 1); i++) { // small dots add a corner
+        const a = ring[i], b = ring[(i + 1) % ring.length];
+        if (Math.hypot(a[0] - b[0], a[1] - b[1]) * s > 24) { g.beginPath(); g.arc(X((a[0] + b[0]) / 2), Y((a[1] + b[1]) / 2), 3, 0, 7); g.fillStyle = '#fff'; g.fill(); }
+      }
+    }
+  } else if (sel) {
+    const [x, y] = sel.kind === 'place' ? [sel.o.x, sel.o.y] : sel.o;
+    g.beginPath(); g.arc(X(x), Y(y), 11, 0, 7); g.strokeStyle = '#00e5ff'; g.lineWidth = 3; g.stroke();
+  }
+  if (draft.length) {
+    stroke(draft, '#00e5ff', 2);
+    for (const p of draft) { g.fillStyle = '#fff'; g.fillRect(X(p[0]) - 3, Y(p[1]) - 3, 6, 6); }
+  }
+}
+
+// ---------- hit testing ----------
+const near = (x, y, p) => Math.hypot(X(x) - X(p[0]), Y(y) - Y(p[1]));
+function segment(x, y, a, b) {
+  const dx = b[0] - a[0], dy = b[1] - a[1], t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / (dx * dx + dy * dy || 1)));
+  return Math.hypot(x - a[0] - t * dx, y - a[1] - t * dy) * view.s;
+}
+function inside(x, y, rings) {
+  let c = false;
+  for (const p of rings) for (let i = 0, j = p.length - 1; i < p.length; j = i++)
+    if ((p[i][1] > y) !== (p[j][1] > y) && x < (p[j][0] - p[i][0]) * (y - p[i][1]) / (p[j][1] - p[i][1]) + p[i][0]) c = !c;
+  return c;
+}
+const area = r => Math.abs(r.reduce((a, p, i) => a + p[0] * r[(i + 1) % r.length][1] - r[(i + 1) % r.length][0] * p[1], 0)) / 2;
+function pick(x, y) {
+  if (layers.places) { const p = places().reverse().find(p => near(x, y, [p.o.x, p.o.y]) < 9); if (p) return { kind: 'place', ...p }; }
+  for (const [type, list] of Object.entries(POINTS)) if (type !== 'tree' && shown(type)) { const o = list().find(p => near(x, y, p) < 7); if (o) return { kind: 'point', type, o }; }
+  if (shown('tree')) { const o = M.trees.find(p => near(x, y, p) < 6); if (o) return { kind: 'point', type: 'tree', o }; }
+  for (const type of ['boundary', 'wall', 'kerb', 'road']) if (shown(type)) {
+    const L = LISTS[type];
+    const o = L.list().find(o => L.rings(o).some(r => r.some((a, i) => (i < r.length - 1 || L.closed) &&
+      segment(x, y, a, r[(i + 1) % r.length]) < Math.max(6, type === 'road' ? o.w * view.s / 2 : 0))));
+    if (o) return { kind: 'shape', type, o };
+  }
+  let best = null, size = Infinity; // the smallest area under the pointer
+  for (const type of ['part', 'building', 'pitch', 'water', 'park', ...Object.keys(SURF)]) if (shown(type)) {
+    const L = LISTS[type];
+    for (const o of L.list()) if (inside(x, y, L.rings(o))) {
+      const a = area(L.rings(o)[0]);
+      if (a < size) { size = a; best = { kind: 'shape', type, o }; }
+    }
+  }
+  return best;
+}
+
+// ---------- history ----------
+const past = [], future = [];
+const state = () => JSON.stringify(M);
+function remember(before = state()) { past.push(before); if (past.length > 40) past.shift(); future.length = 0; dirty = true; }
+function load(json) {
+  const data = JSON.parse(json);
+  for (const k in data) if (k !== 'places') M[k] = data[k];
+  Object.assign(P, data.places);
+  sel = null; draft = []; dirty = true; panel(); gamePanel(); names(); draw();
+}
+$('undo').onclick = () => { if (past.length) { future.push(state()); load(past.pop()); } };
+$('redo').onclick = () => { if (future.length) { past.push(state()); load(future.pop()); } };
+
+// ---------- properties ----------
+function field(parent, title, value, set, options) {
+  const l = document.createElement('label'); l.className = 'field'; l.textContent = title;
+  const el = document.createElement(options ? 'select' : typeof value === 'string' && value.length > 30 ? 'textarea' : 'input');
+  if (options) el.innerHTML = options.map(o => `<option>${o}</option>`).join('');
+  if (typeof value === 'number') { el.type = 'number'; el.step = 'any'; }
+  el.value = value; el.rows = 3;
+  el.onchange = () => {
+    if (typeof value === 'number' && !Number.isFinite(parseFloat(el.value))) return el.value = value;
+    remember(); set(typeof value === 'number' ? parseFloat(el.value) : el.value); names(); draw();
+  };
+  l.append(el); parent.append(l);
+}
+function button(parent, title, action) { const b = document.createElement('button'); b.textContent = title; b.onclick = action; parent.append(b, ' '); }
+function panel() {
+  const box = $('props'); box.replaceChildren();
+  if (!sel) return box.textContent = 'Nothing. Click something on the map with the Select tool.';
+  const o = sel.o, head = document.createElement('b'); head.textContent = sel.name && sel.kind === 'place' ? sel.name : sel.type; box.append(head);
+  const prop = (title, key, options, target = o) => field(box, title, target[key], v => target[key] = v, options);
+  if (sel.type === 'building') { field(box, 'Name', o.n || '', v => o.n = v); prop('Look', 'k', KINDS); prop('Storeys', 'l'); }
+  if (sel.type === 'part') { prop('Top (storeys)', 'l'); prop('Bottom (storeys)', 'm'); prop('Kind', 'k', ['yes', 'porch', 'roof', 'warehouse']); }
+  if (sel.type === 'road') { prop('Surface', 's', Object.keys(SURF)); prop('Width (m)', 'w'); prop('Kind', 'k', ['primary', 'primary_link', 'secondary', 'residential', 'service', 'pedestrian', 'footway', 'path', 'steps', 'track']); }
+  if (sel.type === 'wall') { prop('Kind', 'k', ['wall', 'fence']); prop('Height (m)', 'h'); }
+  if (sel.type === 'pitch') { field(box, 'Name', o.n || '', v => o.n = v); prop('Sport', 's'); }
+  if (sel.kind === 'point' && (sel.type === 'tree')) { field(box, 'Crown radius', o[2], v => o[2] = v); field(box, 'Height', o[3], v => o[3] = v); }
+  if (sel.kind === 'point' && ['bench', 'car', 'bike'].includes(sel.type)) field(box, 'Angle (degrees)', Math.round(o[2] * 180 / Math.PI), v => o[2] = v * Math.PI / 180);
+  if (sel.kind === 'place') {
+    if ('n' in o) field(box, 'Name', o.n, v => { o.n = v; sel.name = v; });
+    if (sel.type === 'camps') {
+      prop('Caged pet\'s name', 'pet'); prop('Mission text', 'brief');
+      for (const bot of BOTS) field(box, `Number of ${bot}s`, o.bots.filter(b => b === bot).length, v => {
+        o.bots = o.bots.filter(b => b !== bot).concat(Array(Math.max(0, Math.min(30, Math.round(v)))).fill(bot));
+      });
+    }
+    prop('East (m)', 'x'); prop('North (m)', 'y');
+  }
+  const fixed = sel.kind === 'place' && !['canteens', 'labs'].includes(sel.type);
+  if (!fixed) { const row = document.createElement('p'); button(row, 'Delete', remove); box.append(row); }
+}
+function remove() {
+  if (!sel || (sel.kind === 'place' && !['canteens', 'labs'].includes(sel.type))) return;
+  remember();
+  const list = sel.kind === 'place' ? P[sel.type] : sel.kind === 'point' ? POINTS[sel.type]() : LISTS[sel.type].list();
+  list.splice(list.indexOf(sel.o), 1);
+  sel = null; panel(); names(); draw();
+}
+function gamePanel() {
+  const box = $('game'); box.replaceChildren();
+  field(box, 'Game title', P.title, v => P.title = v);
+  field(box, 'Opening text', P.intro, v => P.intro = v);
+  for (const item of P.menu) { field(box, `Canteen item`, item.name, v => item.name = v); field(box, `${item.name} price (₹)`, item.price, v => item.price = v); }
+}
+
+// ---------- names list ----------
+const named = () => [...places().map(p => ({ name: p.name, at: [p.o.x, p.o.y], sel: { kind: 'place', ...p } })),
+  ...M.buildings.filter(b => b.n).map(b => ({ name: b.n, at: middle(b.r[0]), sel: { kind: 'shape', type: 'building', o: b } }))];
+function names() { $('names').replaceChildren(...[...new Set(named().map(n => n.name))].map(n => new Option(n))); }
+$('find').onchange = e => {
+  const hit = named().find(n => n.name === e.target.value);
+  if (!hit) return;
+  view.s = 4; view.ox = C.width / 2 - hit.at[0] * view.s; view.oy = C.height / 2 + hit.at[1] * view.s; sel = hit.sel; panel(); draw();
+};
+
+// ---------- tools ----------
+const TOOLS = {
+  select: ['Select', 'Click to select, drag to move. Drag a square corner to reshape, drag a white dot to add a corner, Shift-click a corner to remove it.'],
+  box: ['Boundary box', 'Drag a rectangle. The player can only be inside the red shapes; add several that overlap for an irregular campus. With none, the whole map is open.'],
+  boundary: ['Boundary shape', 'Click each corner, then press Enter or double-click to close it.'],
+  building: ['+ Building', 'Click each corner, then Enter.'], road: ['+ Road', 'Click along the road, then Enter.'], wall: ['+ Wall', 'Click along the wall, then Enter.'],
+  paver: ['+ Paving', 'Click each corner, then Enter.'], dirt: ['+ Bare ground', 'Click each corner, then Enter.'],
+  pitch: ['+ Pitch', 'Click each corner, then Enter.'], water: ['+ Water', 'Click each corner, then Enter.'],
+  canteens: ['+ Canteen', 'Click where the counter is.'], labs: ['+ Lab', 'Click where the lab door is.'],
+  tree: ['+ Tree', 'Click to plant.'], lamp: ['+ Lamp', 'Click to place.'], bench: ['+ Bench', 'Click to place.'], car: ['+ Car', 'Click to place.'], bike: ['+ Bike', 'Click to place.'],
+  erase: ['Eraser', 'Drag over trees, lamps, benches and vehicles to remove them. Only the layers that are shown.'],
+};
+for (const [key, [name]] of Object.entries(TOOLS)) {
+  const b = document.createElement('button'); b.textContent = name; b.dataset.tool = key; b.onclick = () => setTool(key); $('tools').append(b);
+}
+function setTool(key) {
+  tool = key; draft = []; sel = null;
+  for (const b of $('tools').children) b.classList.toggle('on', b.dataset.tool === key);
+  $('help').textContent = TOOLS[key][1] + ' Scroll zooms; drag empty ground (or right-drag) to move the map.';
+  panel(); draw();
+}
+const POLYGON = ['boundary', 'building', 'paver', 'dirt', 'pitch', 'water'], LINE = ['road', 'wall'];
+function finish() {
+  const pts = draft.filter((p, i) => !i || Math.hypot(p[0] - draft[i - 1][0], p[1] - draft[i - 1][1]) > .3);
+  if (pts.length < (LINE.includes(tool) ? 2 : 3)) return;
+  draft = []; remember();
+  const o = { boundary: () => pts, building: () => ({ n: '', k: 'generic', l: 3, r: [pts] }), road: () => ({ k: 'service', s: 'asphalt', w: 5, p: pts }),
+    wall: () => ({ k: 'wall', h: 2, p: pts }), paver: () => [pts], dirt: () => [pts], pitch: () => ({ k: 'pitch', s: 'soccer', n: '', p: pts }), water: () => pts }[tool]();
+  LISTS[tool].list().push(o);
+  const type = tool; setTool('select'); layers[layerOf(type)] = true; sel = { kind: 'shape', type, o }; panel(); draw();
+}
+function erase(x, y) {
+  for (const [type, list] of Object.entries(POINTS)) if (shown(type)) {
+    const a = list();
+    for (let i = a.length - 1; i >= 0; i--) if (near(x, y, a[i]) < 12) { a.splice(i, 1); drag.changed = true; }
+  }
+}
+
+// ---------- pointer ----------
+C.oncontextmenu = e => e.preventDefault();
+C.onpointerdown = e => {
+  C.setPointerCapture(e.pointerId);
+  const [x, y] = world(e), pan = { mode: 'pan', px: e.clientX - view.ox, py: e.clientY - view.oy };
+  if (e.button !== 0) return drag = pan;
+  if (tool === 'box') return drag = { mode: 'box', from: [x, y] };
+  if (tool === 'erase') { drag = { mode: 'erase', before: state() }; erase(x, y); return draw(); }
+  if (POLYGON.includes(tool) || LINE.includes(tool)) { draft.push([x, y]); return draw(); }
+  if (tool === 'canteens' || tool === 'labs') {
+    remember(); const o = { n: tool === 'labs' ? 'New lab' : 'New canteen', x, y }, type = tool; P[type].push(o);
+    setTool('select'); sel = { kind: 'place', type, o, name: o.n }; panel(); names(); return draw();
+  }
+  if (POINTS[tool]) { remember(); POINTS[tool]().push(NEW_POINT[tool](x, y)); layers[layerOf(tool)] = true; return draw(); }
+  // select: a corner of the current shape first
+  if (sel?.kind === 'shape') {
+    const L = LISTS[sel.type];
+    for (const ring of L.rings(sel.o)) {
+      const i = ring.findIndex(p => near(x, y, p) < 7);
+      if (i >= 0) {
+        if (!e.shiftKey) return drag = { mode: 'corner', ring, i, before: state() };
+        if (ring.length > (L.closed ? 3 : 2)) { remember(); ring.splice(i, 1); }
+        return draw();
+      }
+      for (let j = 0; j < ring.length - (L.closed ? 0 : 1); j++) {
+        const a = ring[j], b = ring[(j + 1) % ring.length];
+        if (Math.hypot(a[0] - b[0], a[1] - b[1]) * view.s > 24 && near(x, y, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]) < 6) {
+          const before = state(); ring.splice(j + 1, 0, [x, y]); return drag = { mode: 'corner', ring, i: j + 1, before, changed: true };
+        }
+      }
+    }
+  }
+  const hit = pick(x, y), same = hit && sel && hit.o === sel.o;
+  sel = hit; panel(); draw();
+  // a big area only moves once it is already selected, so that dragging it moves the map
+  const movable = hit && (hit.kind !== 'shape' || same);
+  drag = movable ? { mode: 'move', last: [x, y], start: [e.clientX, e.clientY], before: state() } : pan;
+};
+C.onpointermove = e => {
+  const [x, y] = world(e);
+  if (!drag) return;
+  if (drag.mode === 'pan') { view.ox = e.clientX - drag.px; view.oy = e.clientY - drag.py; }
+  if (drag.mode === 'box') draft = [drag.from, [x, drag.from[1]], [x, y], [drag.from[0], y], drag.from];
+  if (drag.mode === 'erase') erase(x, y);
+  if (drag.mode === 'corner') { drag.ring[drag.i] = [x, y]; drag.changed = true; }
+  if (drag.mode === 'move') {
+    if (!drag.changed && Math.hypot(e.clientX - drag.start[0], e.clientY - drag.start[1]) < 4) return;
+    const dx = x - drag.last[0], dy = y - drag.last[1];
+    drag.last = [x, y]; drag.changed = true;
+    if (sel.kind === 'place') { sel.o.x = round(sel.o.x + dx); sel.o.y = round(sel.o.y + dy); }
+    else if (sel.kind === 'point') { sel.o[0] = round(sel.o[0] + dx); sel.o[1] = round(sel.o[1] + dy); }
+    else for (const ring of LISTS[sel.type].rings(sel.o)) for (const p of ring) { p[0] = round(p[0] + dx); p[1] = round(p[1] + dy); }
+  }
+  draw();
+};
+C.onpointerup = () => {
+  if (drag?.changed) { remember(drag.before); panel(); }
+  if (drag?.mode === 'box') {
+    const r = draft.slice(0, 4); draft = [];
+    if (r.length === 4 && area(r) > 100) { remember(); M.boundary.push(r); }
+    draw();
+  }
+  drag = null;
+};
+C.ondblclick = () => (POLYGON.includes(tool) || LINE.includes(tool)) && finish();
+C.onwheel = e => {
+  e.preventDefault();
+  const n = Math.max(.3, Math.min(30, view.s * Math.exp(-e.deltaY * .0015)));
+  view.ox = e.offsetX - (e.offsetX - view.ox) * n / view.s; view.oy = e.offsetY - (e.offsetY - view.oy) * n / view.s; view.s = n; draw();
+};
+addEventListener('keydown', e => {
+  if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) return;
+  if ((e.metaKey || e.ctrlKey) && e.code === 'KeyZ') { e.preventDefault(); $(e.shiftKey ? 'redo' : 'undo').click(); }
+  else if (e.code === 'Enter') { e.preventDefault(); finish(); }
+  else if (e.code === 'Escape') setTool('select');
+  else if (e.code === 'Delete' || e.code === 'Backspace') { e.preventDefault(); draft.length ? (draft.pop(), draw()) : remove(); }
+});
+
+// ---------- saving ----------
+const source = () => '// Campus map from OpenStreetMap, (c) OpenStreetMap contributors, ODbL. Edited with editor.html.\nwindow.MAP=' + JSON.stringify(M) + ';\n';
+$('download').onclick = () => {
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([source()], { type: 'text/javascript' })); a.download = 'map.js'; a.click();
+};
+$('save').onclick = async () => {
+  document.activeElement.blur();
+  const out = M.boundary.length ? places().filter(p => !M.boundary.some(r => inside(p.o.x, p.o.y, [r]))).map(p => p.name) : [];
+  const sent = state();
+  try {
+    const r = await fetch('/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: sent });
+    if (!r.ok) throw Error(r.status);
+    dirty = state() !== sent;
+    $('status').textContent = 'Saved. Reload the game to see it.' + (out.length ? ` Warning, outside the boundary: ${out.join(', ')}.` : '');
+  } catch { $('status').textContent = 'Could not save. Start the editor with: python3 tools/editor_server.py'; }
+};
+addEventListener('beforeunload', e => dirty && e.preventDefault());
+
+function resize() { C.width = C.clientWidth; C.height = C.clientHeight; draw(); }
+addEventListener('resize', resize);
+C.width = C.clientWidth; C.height = C.clientHeight;
+view.s = Math.min(C.width / (X1 - X0), C.height / (Y1 - Y0)) * .98; view.ox = C.width / 2 - (X0 + X1) / 2 * view.s; view.oy = C.height / 2 + (Y0 + Y1) / 2 * view.s;
+names(); gamePanel(); setTool('select');
+</script>
+</body>
+</html>

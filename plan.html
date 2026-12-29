@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Campus Pet Rescue: placement plan</title><link rel="icon" href="data:,">
+<style>
+  html,body{margin:0;height:100%;font:14px system-ui,sans-serif;background:#14181d;color:#eee}
+  body{display:grid;grid-template-columns:1fr minmax(320px,42%);}
+  canvas{width:100%;height:100vh;cursor:grab;touch-action:none}
+  aside{height:100vh;overflow:auto;padding:0 14px 40px;box-sizing:border-box}
+  h2{margin:18px 0 6px;font-size:16px;display:flex;gap:8px;align-items:center}
+  h2 i{width:12px;height:12px;border-radius:50%}
+  table{width:100%;border-collapse:collapse;font-size:12px}
+  td,th{padding:3px 4px;border-bottom:1px solid #ffffff14;text-align:left;vertical-align:top}
+  tbody tr{cursor:pointer}
+  tbody tr:hover,tr.on{background:#ffd23f33}
+  p{line-height:1.45;margin:8px 0}
+  button{font:inherit;padding:6px 12px;border:0;border-radius:6px;background:#ffd23f;color:#111;cursor:pointer;font-weight:700}
+  iframe{position:fixed;left:-2000px;width:600px;height:400px}
+  @media (max-width:800px){body{grid-template-columns:1fr}canvas{height:60vh}aside{height:auto}}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<aside>
+  <h1>Placement plan</h1>
+  <p id="about">Reading the positions from the game. This takes about 20 seconds…</p>
+  <button id="copy" hidden>Download as CSV</button>
+  <div id="lists"></div>
+</aside>
+<iframe id="game" src="index.html?plan" title="game"></iframe>
+<script src="map.js"></script>
+<script type="module">
+import { createMap } from './src/map2d.js';
+const $ = id => document.getElementById(id), M = window.MAP;
+let groups = [], picked = null;
+const map = createMap($('c'), (g, to, view) => {
+  for (const ring of M.boundary) { g.beginPath(); ring.forEach((p, i) => g[i ? 'lineTo' : 'moveTo'](...to(p))); g.closePath(); g.strokeStyle = '#ffd23f'; g.lineWidth = 3; g.stroke(); }
+  for (const group of groups) for (const item of group.items) {
+    const [x, y] = to([item.x, item.y]);
+    g.beginPath(); g.arc(x, y, view.k > 2 ? 8 : 4, 0, 7); g.fillStyle = group.color; g.fill(); g.strokeStyle = '#000'; g.lineWidth = 1; g.stroke();
+    if (view.k > 2) { g.fillStyle = '#000'; g.font = 'bold 8px system-ui'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(item.id, x, y); g.textBaseline = 'alphabetic'; }
+  }
+  if (picked) { g.beginPath(); g.arc(...to([picked.x, picked.y]), 14, 0, 7); g.strokeStyle = '#fff'; g.lineWidth = 3; g.stroke(); }
+});
+map.resize();
+let drag = false;
+$('c').addEventListener('pointerdown', e => { drag = true; $('c').setPointerCapture(e.pointerId); });
+$('c').addEventListener('pointermove', e => drag && map.pan(e.movementX, e.movementY));
+$('c').addEventListener('pointerup', () => drag = false);
+
+function build(game) {
+  const P = M.places, { loot, rescue, combat, hints } = game;
+  const count = kinds => Object.entries(kinds.reduce((c, k) => ({ ...c, [k]: (c[k] || 0) + 1 }), {})).map(([k, n]) => `${n} ${k}`).join(', ');
+  const group = (title, prefix, color, list, note) => ({ title, color, note, items: list.map((o, i) => ({ id: `${prefix}${i + 1}`, x: o.x, y: o.y, what: o.what, place: game.locate(o.x, o.y) })) });
+  const road = combat.patrols.filter(p => !p.indoor), guard = combat.patrols.filter(p => p.indoor);
+  const PAIRS = [['scout', 'scout'], ['scout', 'shooter'], ['shooter', 'shooter'], ['scout', 'brute']];
+  return [
+    group('Key places', 'K', '#ffffff', [{ ...P.start, what: 'Player start' }, { ...rescue.shelter, what: 'Pet shelter' }, { ...loot.bench, what: 'Workbench' }], 'Weapons and armour are built at the workbench.'),
+    group('Bot camps and caged pets', 'C', '#ff3b30', combat.camps.map((c, i) => ({ ...c, what: `Zone ${i + 1}: ${c.name}. Pet: ${c.pet}. Bots: ${count(c.bots)}` })), 'Camps open in order. The boss appears at the zone 3 camp after all four pets are home.'),
+    group('Road patrols', 'P', '#ff8c42', road.map((p, i) => ({ ...p, what: count(PAIRS[i % 4]) })), 'Two bots each; they return 90 s after being destroyed if you are over 70 m away.'),
+    group('Room guards', 'G', '#c77dff', guard.map(p => ({ ...p, what: count(p.kinds) })), 'Inside academic blocks, ground floor.'),
+    group('Canteens (buy food)', 'F', '#ff5fa2', loot.canteens.map(c => ({ ...c, what: c.name })), P.menu.map(m => `${m.name} ₹${m.price}`).join(' · ')),
+    group('Labs', 'L', '#4cc9ff', loot.labs.map(c => ({ ...c, what: c.name })), '1–4 scrap, 1–2 circuits, 0–2 batteries; 20% empty; 40% chance of an alarm. Refills after 200 s.'),
+    group('Room bags', 'B', '#57e06b', loot.bags.map(c => ({ ...c, what: 'Forgotten bag' })), 'Scrap, maybe battery, circuit or money; 30% empty. Refills after 200 s.'),
+    group('Dustbins', 'D', '#b8c2cc', loot.bins.map(c => ({ ...c, what: 'Dustbin' })), '45% nothing; otherwise 1–3 scrap, rarely more. Refills after 240 s.'),
+    group('Hint signs', 'H', '#ffd23f', hints.list.map(h => ({ ...h, what: h.title })), ''),
+  ];
+}
+function show() {
+  const total = groups.reduce((s, g) => s + g.items.length, 0);
+  $('about').textContent = `${total} placements. x is metres east, y is metres north of the map centre point. Click a row to find it on the map; scroll to zoom in for the numbers. Loot spots are fixed, what is inside is random.`;
+  for (const group of groups) {
+    const head = document.createElement('h2'), dot = document.createElement('i'); dot.style.background = group.color;
+    head.append(dot, `${group.title} (${group.items.length})`);
+    const note = document.createElement('p'); note.textContent = group.note;
+    const table = document.createElement('table');
+    table.innerHTML = '<thead><tr><th>No.</th><th>x</th><th>y</th><th>Where</th><th>What</th></tr></thead><tbody></tbody>';
+    for (const item of group.items) {
+      const row = table.tBodies[0].insertRow();
+      for (const v of [item.id, item.x.toFixed(1), item.y.toFixed(1), item.place, item.what]) row.insertCell().textContent = v;
+      row.onclick = () => {
+        document.querySelector('tr.on')?.classList.remove('on'); row.classList.add('on');
+        picked = item; Object.assign(map.view, { x: item.x, y: item.y, k: 4 }); map.paint();
+      };
+    }
+    $('lists').append(head, note, table);
+  }
+  $('copy').hidden = false;
+  map.paint();
+}
+$('copy').onclick = () => {
+  const quote = v => `"${String(v).replaceAll('"', '""')}"`;
+  const rows = [['group', 'no', 'x', 'y', 'where', 'what'], ...groups.flatMap(g => g.items.map(i => [g.title, i.id, i.x.toFixed(1), i.y.toFixed(1), i.place, i.what]))];
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([rows.map(r => r.map(quote).join(',')).join('\n')], { type: 'text/csv' }));
+  a.download = 'campus-placements.csv'; a.click();
+};
+const wait = setInterval(() => {
+  const game = $('game').contentWindow.game;
+  if (!game) return;
+  clearInterval(wait); groups = build(game); $('game').remove(); show();
+}, 500);
+</script>
+</body>
+</html>

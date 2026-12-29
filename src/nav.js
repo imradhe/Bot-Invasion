@@ -1,14 +1,14 @@
 // Pathfinding and line of sight over the campus. Positions are map coordinates {x, y}.
-import { BOUNDS, blocked, inBuilding } from './world.js';
+import { BOUNDS, blocked, lineBlocked } from './world.js';
 
 const [X0, X1, Y0, Y1] = BOUNDS;
-const STEP = 1.5, W = Math.ceil((X1 - X0) / STEP), H = Math.ceil((Y1 - Y0) / STEP);
+const STEP = 1, W = Math.ceil((X1 - X0) / STEP), H = Math.ceil((Y1 - Y0) / STEP);
 const grid = new Uint8Array(W * H); // 0 unknown, 1 open, 2 solid. Filled as it is needed.
 const cellX = i => X0 + (i + 0.5) * STEP, cellY = j => Y0 + (j + 0.5) * STEP;
 function open(i, j) {
   if (i < 0 || j < 0 || i >= W || j >= H) return false;
   const k = j * W + i;
-  return (grid[k] ||= blocked(cellX(i), cellY(j), 0.55) ? 2 : 1) === 1;
+  return (grid[k] ||= blocked(cellX(i), cellY(j), 0.5) ? 2 : 1) === 1;
 }
 
 /** The closest spot to (x, y) with r metres of clear space around it. */
@@ -26,15 +26,13 @@ export function walkable(a, b, r = 0.5) {
   for (let i = 1; i <= n; i++) if (blocked(a.x + (b.x - a.x) * i / n, a.y + (b.y - a.y) * i / n, r)) return false;
   return true;
 }
-/** Can a see b? Only buildings block the view. */
+/** Can a see b? Walls block the view, and so does being upstairs. */
 export function sees(a, b) {
-  const d = Math.hypot(b.x - a.x, b.y - a.y), n = Math.ceil(d / 0.8);
-  for (let i = 1; i < n; i++) if (inBuilding(a.x + (b.x - a.x) * i / n, a.y + (b.y - a.y) * i / n)) return false;
-  return true;
+  return !((a.h || 0) > 2.5 || (b.h || 0) > 2.5) && !lineBlocked(a, b);
 }
 
 /** A* over the grid. Returns waypoints from `from` to (or as near as it can get to) `to`. */
-export function findPath(from, to, limit = 5000) {
+export function findPath(from, to, limit = 7000) {
   const at = p => [Math.floor((p.x - X0) / STEP), Math.floor((p.y - Y0) / STEP)];
   const [si, sj] = at(from), [gi, gj] = at(to);
   const start = sj * W + si;

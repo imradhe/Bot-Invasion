@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Campus Pet Rescue: wall builder</title><link rel="icon" href="data:,">
+<style>
+  html,body{margin:0;height:100%;font:14px system-ui,sans-serif;background:#14181d;color:#eee}
+  body{display:flex;flex-direction:column}
+  header{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 12px}
+  button{font:inherit;padding:6px 12px;border:0;border-radius:6px;background:#38414d;color:#fff;cursor:pointer}
+  button.save{background:#ffd23f;color:#111;font-weight:700}
+  button:disabled{opacity:.4;cursor:default}
+  #status{margin-left:auto;font-weight:600}
+  canvas{flex:1;min-height:0;width:100%;cursor:crosshair;touch-action:none}
+</style>
+</head>
+<body>
+<header>
+  <b>Wall builder</b>
+  <button id="new">Draw a new wall</button>
+  <button id="outline">Use the real campus outline</button>
+  <button id="close">Close the loop (Enter)</button>
+  <button id="undo">Undo (⌘Z)</button>
+  <button id="save" class="save">Save to game</button>
+  <span id="status"></span>
+</header>
+<canvas id="c"></canvas>
+<header>Click to place wall corners; click the first corner to close. On a closed wall: drag a corner to move it, click a wall to add a corner, right-click a corner to remove it. Drag empty ground to pan, scroll to zoom. The player stays inside the wall.</header>
+<script src="map.js"></script>
+<script type="module">
+import { createMap } from './src/map2d.js';
+const $ = id => document.getElementById(id);
+const M = window.MAP, P = M.places;
+const outline = (await (await fetch('data/world.json')).json()).campus.map(p => [+p[0].toFixed(1), +p[1].toFixed(1)]);
+// one loop only: a single closed wall cannot leave a gap
+let wall = (M.boundary[0] || []).map(p => [...p]), closed = wall.length > 2, dirty = false, note = '';
+const history = [];
+const keep = () => history.push(JSON.stringify([wall, closed]));
+
+const spots = [['Start', P.start], ['Shelter', P.shelter], ['Workbench', P.bench], ...P.canteens.map(c => [c.n, c]), ...P.labs.map(c => [c.n, c]), ...P.camps.map(c => [`Camp: ${c.n}`, c])];
+function inside([x, y]) {
+  let c = false;
+  for (let i = 0, j = wall.length - 1; i < wall.length; j = i++)
+    if ((wall[i][1] > y) !== (wall[j][1] > y) && x < (wall[j][0] - wall[i][0]) * (y - wall[i][1]) / (wall[j][1] - wall[i][1]) + wall[i][0]) c = !c;
+  return c;
+}
+const turn = (a, b, c) => Math.sign((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]));
+function crossings() {
+  const n = wall.length, out = [];
+  for (let i = 0; i < n; i++) for (let j = i + 2; j < n; j++) {
+    if (i === 0 && j === n - 1) continue;
+    const a = wall[i], b = wall[i + 1], c = wall[j], d = wall[(j + 1) % n];
+    if (turn(a, b, c) !== turn(a, b, d) && turn(c, d, a) !== turn(c, d, b)) out.push([a, b]);
+  }
+  return out;
+}
+
+const map = createMap($('c'), (g, to) => {
+  const bad = closed ? crossings() : [];
+  if (wall.length) {
+    g.beginPath(); wall.forEach((p, i) => g[i ? 'lineTo' : 'moveTo'](...to(p))); if (closed) g.closePath();
+    if (closed) { g.fillStyle = '#ffd23f22'; g.fill(); }
+    g.strokeStyle = closed ? '#ffd23f' : '#ff7a45'; g.lineWidth = 4; g.stroke();
+    for (const [a, b] of bad) { g.beginPath(); g.moveTo(...to(a)); g.lineTo(...to(b)); g.strokeStyle = '#ff2d2d'; g.lineWidth = 6; g.stroke(); }
+    wall.forEach((p, i) => { g.beginPath(); g.arc(...to(p), i === 0 && !closed ? 9 : 5, 0, 7); g.fillStyle = i === 0 && !closed ? '#7df9a0' : '#fff'; g.fill(); g.lineWidth = 1.5; g.strokeStyle = '#000'; g.stroke(); });
+  }
+  const left = closed ? spots.filter(([, p]) => !inside([p.x, p.y])) : [];
+  for (const [name, p] of spots) {
+    g.beginPath(); g.arc(...to([p.x, p.y]), 4, 0, 7); g.fillStyle = left.some(l => l[1] === p) ? '#ff2d2d' : '#4cc9ff'; g.fill();
+    if (map.view.k > 2.2) { g.fillStyle = '#fff'; g.font = '11px system-ui'; g.textAlign = 'left'; const [x, y] = to([p.x, p.y]); g.fillText(name, x + 6, y + 4); }
+  }
+  const ok = closed && !bad.length && !left.length;
+  $('save').disabled = !ok;
+  $('close').disabled = closed || wall.length < 3;
+  $('undo').disabled = !history.length;
+  $('status').textContent = note || (!closed ? `Open: ${wall.length} corners. Close the loop to save.` : bad.length ? 'The wall crosses itself (red).'
+    : left.length ? `Outside the wall: ${left.slice(0, 3).map(l => l[0]).join(', ')}${left.length > 3 ? ` and ${left.length - 3} more` : ''}`
+    : `Closed wall, ${wall.length} corners${dirty ? ' (not saved)' : ''}`);
+  $('status').style.color = ok ? '#7df9a0' : '#ffb267';
+});
+map.resize();
+const changed = () => { dirty = true; note = ''; map.paint(); };
+function close() { if (closed || wall.length < 3) return; keep(); closed = true; changed(); }
+function undo() { if (!history.length) return; [wall, closed] = JSON.parse(history.pop()); changed(); }
+$('new').onclick = () => { keep(); wall = []; closed = false; changed(); };
+$('outline').onclick = () => { keep(); wall = outline.map(p => [...p]); closed = true; changed(); };
+$('close').onclick = close;
+$('undo').onclick = undo;
+$('save').onclick = async () => {
+  const res = await fetch('/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...M, boundary: [wall] }) }).catch(() => null);
+  if (res?.ok) { M.boundary = [wall]; dirty = false; note = 'Saved. Reload the game to see the wall.'; }
+  else note = 'Could not save: run python3 tools/editor_server.py';
+  map.paint(); note = '';
+};
+addEventListener('keydown', e => {
+  if (e.key === 'Enter') { e.preventDefault(); close(); }
+  if ((e.metaKey || e.ctrlKey) && e.key === 'z') { e.preventDefault(); undo(); }
+});
+addEventListener('beforeunload', e => dirty && e.preventDefault());
+
+const canvas = $('c');
+const near = (sx, sy) => wall.findIndex(p => { const [x, y] = map.toScreen(p); return Math.hypot(x - sx, y - sy) < 10; });
+function edge(sx, sy) {
+  for (let i = 0; i < wall.length; i++) {
+    const [ax, ay] = map.toScreen(wall[i]), [bx, by] = map.toScreen(wall[(i + 1) % wall.length]), dx = bx - ax, dy = by - ay;
+    const t = Math.max(0, Math.min(1, ((sx - ax) * dx + (sy - ay) * dy) / (dx * dx + dy * dy || 1)));
+    if (Math.hypot(sx - ax - t * dx, sy - ay - t * dy) < 7) return i;
+  }
+  return -1;
+}
+const at = e => map.toMap(e.offsetX, e.offsetY).map(v => +v.toFixed(1));
+let press = null;
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+canvas.addEventListener('pointerdown', e => {
+  canvas.setPointerCapture(e.pointerId);
+  const i = near(e.offsetX, e.offsetY);
+  if (e.button === 2) { if (i >= 0) { keep(); wall.splice(i, 1); if (wall.length < 3) closed = false; changed(); } return; }
+  press = { x: e.offsetX, y: e.offsetY, corner: i, moved: false };
+  if (closed && i < 0) { const j = edge(e.offsetX, e.offsetY); if (j >= 0) { keep(); wall.splice(j + 1, 0, at(e)); press.corner = j + 1; press.moved = press.kept = true; changed(); } }
+});
+canvas.addEventListener('pointermove', e => {
+  if (!press) return;
+  if (!press.moved && Math.hypot(e.offsetX - press.x, e.offsetY - press.y) < 4) return;
+  if (press.corner >= 0) { if (!press.kept) { keep(); press.kept = true; } wall[press.corner] = at(e); changed(); }
+  else map.pan(e.movementX, e.movementY);
+  press.moved = true;
+});
+canvas.addEventListener('pointerup', e => {
+  if (press && !press.moved && !closed) {
+    if (press.corner === 0 && wall.length > 2) close();
+    else if (press.corner < 0) { keep(); wall.push(at(e)); changed(); }
+  }
+  press = null;
+});
+</script>
+</body>
+</html>

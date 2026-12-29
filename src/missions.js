@@ -1,18 +1,13 @@
 // The four zones, their missions (played in order) and the boss at the end.
 import { sound } from './audio.js';
 
-const ZONES = [
-  { pet: 'dog', brief: 'Break the camp on the canteen lawn and walk Biscuit home.' },
-  { pet: 'cat', brief: 'Kohli court: the lock on Miso\'s cage is dead. Clear the camp and bring 3 batteries (try the labs).' },
-  { pet: 'bunny', brief: 'Football ground: a relay tower keeps calling bots. Destroy it and the camp.' },
-  { pet: 'hamster', brief: 'Guest house: clear the camp, then stay by the cage while you hack the lock.' },
-];
+const ZONES = ['dog', 'cat', 'bunny', 'hamster'];
 const HACK_TIME = 35, BATTERIES = 3;
 
 export function createMissions({ combat, rescue, loot, player, say }) {
-  const zones = ZONES.map(z => {
-    const pet = rescue.pets.find(p => p.kind === z.pet);
-    return { ...z, pet, camp: pet.campAt };
+  const zones = ZONES.map(kind => {
+    const pet = rescue.pets.find(p => p.kind === kind);
+    return { pet, camp: pet.campAt, brief: pet.campAt.brief };
   });
   const state = { bossDefeated: false, won: false };
   let hack = null, announced = 0;
@@ -25,10 +20,10 @@ export function createMissions({ combat, rescue, loot, player, say }) {
       if (hack?.pet === pet) return { ready: false, text: `Hacking… ${Math.floor(hack.done / HACK_TIME * 100)}%  (stay close)` };
       if (pet.kind === 'cat' && !pet.unlocked && loot.bag.battery < BATTERIES)
         return { ready: false, text: `The lock needs ${BATTERIES} batteries (you have ${loot.bag.battery})` };
-      if (pet.kind === 'hamster' && !pet.unlocked) return { ready: true, text: 'F: start hacking the lock' };
-      return { ready: true, text: `F: free ${pet.name}` };
+      if (pet.kind === 'hamster' && !pet.unlocked) return { ready: true, text: 'E: start hacking the lock' };
+      return { ready: true, text: `E: free ${pet.name}` };
     },
-    /** Called on F. Returns true if the cage opens now. */
+    /** Called on E. Returns true if the cage opens now. */
     open(pet) {
       if (pet.kind === 'cat' && !pet.unlocked) { loot.bag.battery -= BATTERIES; loot.render(); }
       if (pet.kind === 'hamster' && !pet.unlocked) {
@@ -67,7 +62,7 @@ export function createMissions({ combat, rescue, loot, player, say }) {
     }
     if (rescue.home === zones.length && !state.bossDefeated && !combat.boss) {
       combat.spawnBoss();
-      say('The Overlord has landed on the football ground!'); sound('alert');
+      say(`The Overlord has landed at ${zones[2].camp.name}!`); sound('alert');
     }
     if (combat.bossDown && !state.bossDefeated) { state.bossDefeated = true; return 'won'; }
     return null;
@@ -75,11 +70,14 @@ export function createMissions({ combat, rescue, loot, player, say }) {
 
   function objective() {
     if (state.bossDefeated) return 'The campus is safe. Explore as you like.';
-    if (rescue.home === zones.length) return 'Defeat the Overlord on the football ground.';
+    if (rescue.home === zones.length) return `Defeat the Overlord at ${zones[2].camp.name}.`;
     const i = zones.findIndex(z => z.pet.state !== 'home'), z = zones[i];
     if (z.pet.state !== 'caged') return `Zone ${i + 1}: walk ${z.pet.name} to the shelter (green).`;
     if (hack) return `Zone ${i + 1}: hacking ${Math.floor(hack.done / HACK_TIME * 100)}%. Stay by the cage.`;
-    if (i === 0 && !combat.gun.owned.has('blaster')) return `Zone 1: ${z.brief} Sneak (C) up on stragglers; labs and dustbins may have parts for a blaster.`;
+    if (!combat.gun.owned.has('blaster')) {
+      const have = (k, n) => `${Math.min(loot.bag[k], n)}/${n}`;
+      return `Zone ${i + 1}: ${z.brief}\nBlaster parts: 🔩 ${have('scrap', 10)}  💾 ${have('circuit', 3)}  🔋 ${have('battery', 2)}`;
+    }
     return `Zone ${i + 1}: ${z.brief}`;
   }
 

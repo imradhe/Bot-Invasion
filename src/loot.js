@@ -1,9 +1,10 @@
 // Dustbins, lab searches, canteens, parts dropped by bots, the inventory and the workbench.
 // Nothing here is marked on the map (except canteens and the workbench): you have to find it.
 import * as THREE from 'three';
-import { addSolid, doorOf, roadSpots, label } from './world.js';
-import { nearestFree } from './nav.js';
+import { addSolid, label, campus, floorAt, outside } from './world.js';
+import { nearestFree, findPath } from './nav.js';
 import { WEAPONS } from './combat.js';
+import { inRings } from '../vendor/iiith3d/geo.js';
 import { sound } from './audio.js';
 
 export const ITEMS = {
@@ -19,23 +20,14 @@ const RECIPES = [
   { id: 'cells', name: 'Power cells', note: '18 blaster shots', cost: { scrap: 3, battery: 1 }, needs: 'blaster' },
   { id: 'scatter', name: 'Scatter gun', note: 'Spread shot (key 3), with 10 shells', cost: { scrap: 16, circuit: 5, battery: 3 }, once: true },
   { id: 'shells', name: 'Shells', note: '8 scatter gun shells', cost: { scrap: 5, battery: 1 }, needs: 'scatter' },
-  { id: 'emp', name: 'EMP grenade', note: 'Stuns bots near your pointer (G)', cost: { battery: 2, circuit: 2 } },
+  { id: 'emp', name: 'EMP grenade', note: 'Stuns bots in front of you (G)', cost: { battery: 2, circuit: 2 } },
   { id: 'vest', name: 'Armour', note: 'Fills your armour bar', cost: { scrap: 8, circuit: 1 } },
   { id: 'baton', name: 'Charged baton', note: 'Baton hits 60% harder', cost: { scrap: 12, battery: 3 }, once: true },
   { id: 'magazine', name: 'Big magazines', note: 'Blaster 18, scatter gun 8 per load', cost: { scrap: 10, circuit: 3 }, once: true },
 ];
-const MENU = [
-  { id: 'chai', name: 'Irani chai', note: 'Drink now: +10 health, full stamina', price: 10 },
-  { id: 'snack', name: 'Samosa', note: 'Carry it: +30 health', price: 30 },
-  { id: 'meal', name: 'Biryani', note: 'Carry it: +80 health', price: 90 },
-];
-const CANTEENS = ['Vindhya Canteen', 'Sri Akshaya Food Court', 'Bolledupati Sitaram and Brothers (BSB) Canteen', "Badugu David's Canteen", 'Juice Canteen', 'Bakul Mess'];
-// [lab name, building, roughly where its door is]
-const LABS = [
-  ['Vindhya', 'Vindhya', { x: 60, y: 45 }], ['Nilgiri', 'Nilgiri', { x: -29, y: 180 }], ['Himalaya', 'Himalaya Academic Block', { x: 15, y: -5 }],
-  ['Kohli Research Block', 'Himalaya Academic Block', { x: 61, y: -45 }],
-  ['New Academic Block', 'New Academic Block', { x: -104, y: 75 }],
-];
+const PLACES = window.MAP.places;
+const NOTES = { chai: 'Drink now: +10 health, full stamina', snack: 'Carry it: +30 health', meal: 'Carry it: +80 health' };
+const MENU = PLACES.menu.map(m => ({ ...m, note: NOTES[m.id] }));
 const BIN_REFILL = 240, LAB_REFILL = 200, LAB_TIME = 5;
 
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -54,7 +46,7 @@ export function createLoot(scene, player, combat, shelter, stats, say) {
   const spot = (x, y) => { const g = new THREE.Group(); g.position.set(x, 0, -y); scene.add(g); return g; };
 
   // ---------- the workbench, beside the shelter ----------
-  const bench = nearestFree(shelter.x - 7.5, shelter.y - 1, 1.4);
+  const bench = nearestFree(PLACES.bench.x, PLACES.bench.y, 1.4);
   {
     const g = spot(bench.x, bench.y);
     part(g, B(2, 0.16, 0.9), lambert('#a06a3c'), 0, 0.92, 0);
@@ -66,37 +58,40 @@ export function createLoot(scene, player, combat, shelter, stats, say) {
     addSolid(bench.x, bench.y, 1.1);
   }
 
-  // ---------- canteens: a counter against the real building ----------
-  const canteens = CANTEENS.map(name => {
-    const at = doorOf(name, shelter);
-    if (!at) return null;
-    const g = spot(at.wallX, at.wallY); g.rotation.y = at.rot;
-    part(g, B(2.4, 1, 0.5), lambert('#8d5a32'), 0, 0.5, 0.25);
-    part(g, B(2.6, 0.08, 0.7), lambert('#d9c58f'), 0, 1.04, 0.3);
-    part(g, B(2.8, 0.1, 1.1), lambert('#c0392b'), 0, 2.4, 0.5);
-    const sign = label('Canteen', '#c0392b', 80); sign.position.set(0, 2.95, 0.6); g.add(sign);
-    return { name: name.replace(/Bolledupati Sitaram and Brothers \((BSB)\)/, '$1'), ...at };
-  }).filter(Boolean);
+  // ---------- canteen counters and lab rooms, where the campus really has them ----------
+  const canteens = PLACES.canteens.map(({ n: name, x, y }) => ({ name, ...nearestFree(x, y, 0.5) }));
+  const labs = PLACES.labs.map(({ n: name, x, y }) => ({ name, ...nearestFree(x, y, 0.45), wait: 0 }));
 
-  // ---------- lab doors ----------
-  const labs = LABS.map(([name, building, near]) => {
-    const at = doorOf(building, near);
-    if (!at) return null;
-    const g = spot(at.wallX, at.wallY); g.rotation.y = at.rot;
-    part(g, B(1.6, 2.4, 0.12), lambert('#2c3e50'), 0, 1.2, 0);
-    part(g, B(0.6, 0.6, 0.14), lambert('#7fd8ff'), 0, 1.6, 0.01);
-    const sign = label('Lab', '#2c3e50', 90); sign.position.set(0, 2.9, 0.4); g.add(sign);
-    return { name, ...at, wait: 0 };
-  }).filter(Boolean);
+  // ---------- the campus's own waste bins ----------
+  const bins = campus.bins.filter(at => !outside(at.x, at.y, 0.3)).map(at => ({ ...at, wait: 0 }));
 
-  // ---------- dustbins along the roads ----------
-  const bins = roadSpots(46, 1.1).filter(s => distance(s, shelter) > 6).map(at => {
+  // ---------- rooms on the ground floor of the academic blocks: forgotten bags, and bots on guard ----------
+  const rooms = [];
+  for (const id in campus.fl) {
+    const F = campus.fl[id];
+    const doors = F.entry.filter(e => !e[3] && e.length > 5).map(e => { const [x, y] = campus.wp(id, e[0] + e[4] * 2, e[1] + e[5] * 2); return { x, y }; });
+    const all = F.floors[0].rooms.map(r => { const [x, y] = campus.wp(id, r[2], r[3]); return { x, y }; });
+    let kept = 0;
+    for (let k = 0; k < all.length && kept < 9; k++) {
+      const at = nearestFree(...Object.values(all[(k * 7) % all.length]), 0.45);
+      // the clear spot must still be indoors
+      const t = campus.w.xf[id], dx = at.x - t.o[0], dy = at.y - t.o[1], uv = [dx * t.r[0] + dy * t.r[1], dx * t.d[0] + dy * t.d[1]];
+      if (!F.floors[0].shape.some(s => inRings(...uv, s))) continue;
+      if (rooms.some(o => distance(o, at) < 9) || !doors.length) continue;
+      // only rooms that can be walked into from one of the block's doors
+      const door = doors.reduce((a, b) => distance(b, at) < distance(a, at) ? b : a);
+      const path = findPath(door, at, 9000), end = path[path.length - 1];
+      if (end && distance(end, at) < 1.8) { rooms.push(at); kept++; }
+    }
+  }
+  const bagMat = lambert('#8a5a2b'), strapMat = lambert('#2f3a45');
+  const bags = rooms.map(at => {
     const g = spot(at.x, at.y);
-    part(g, new THREE.CylinderGeometry(0.36, 0.3, 0.86, 10), lambert('#2f7d55'), 0, 0.43, 0);
-    const lid = part(g, new THREE.CylinderGeometry(0.4, 0.4, 0.09, 10), lambert('#1f5a3c'), 0, 0.91, 0);
-    addSolid(at.x, at.y, 0.45);
-    return { ...at, lid, wait: 0 };
+    part(g, B(0.42, 0.46, 0.26), bagMat, 0, 0.23, 0);
+    part(g, B(0.3, 0.18, 0.08), strapMat, 0, 0.2, 0.17);
+    return { ...at, g, wait: 0 };
   });
+  rooms.forEach((at, k) => { if (k % 2 === 0) combat.addPost(at, k % 4 === 0 ? ['scout', 'shooter'] : ['scout', 'scout']); });
 
   function give(got) {
     const text = [];
@@ -112,6 +107,13 @@ export function createLoot(scene, player, combat, shelter, stats, say) {
     render();
   }
 
+  function searchBag(bag) {
+    bag.wait = LAB_REFILL; stats.bags = (stats.bags || 0) + 1;
+    if (chance(0.3)) { say('The bag is empty'); sound('empty'); return; }
+    give({ scrap: roll(1, 3), battery: chance(0.35) ? 1 : 0, circuit: chance(0.3) ? 1 : 0, money: chance(0.3) ? 5 * roll(1, 8) : 0,
+      cells: combat.gun.owned.has('blaster') && chance(0.25) ? roll(3, 8) : 0 });
+  }
+
   function searchBin(bin) {
     bin.wait = BIN_REFILL; stats.bins++;
     if (chance(0.45)) { say('Nothing but wrappers'); sound('empty'); return; }
@@ -123,7 +125,7 @@ export function createLoot(scene, player, combat, shelter, stats, say) {
   let search = null;
   function startLab(lab) {
     search = { lab, t: 0 };
-    say(`Searching the ${lab.name} labs…`); sound('reload');
+    say(`Searching ${lab.name}…`); sound('reload');
     if (chance(0.4)) { combat.ambush(nearestFree(lab.x + 12, lab.y - 12, 1), ['scout', 'scout', 'shooter']); say('An alarm! Bots are coming.'); }
   }
   function finishLab(lab) {
@@ -221,21 +223,21 @@ export function createLoot(scene, player, combat, shelter, stats, say) {
 
   function actionable() {
     if (search) return { text: `Searching… ${Math.floor(search.t / LAB_TIME * 100)}%  (stay at the door)` };
-    if (nearBench()) return { text: 'F: use the workbench', menu: true };
+    if (nearBench()) return { text: 'E: use the workbench', menu: true };
     const canteen = nearCanteen();
-    if (canteen) return { text: `F: order at ${canteen.name}`, menu: true };
+    if (canteen) return { text: `E: order at ${canteen.name}`, menu: true };
     const lab = labs.find(l => distance(player, l) < 2.2);
-    if (lab) return lab.wait > 0 ? { text: 'You have searched this lab recently' } : { text: `F: search the ${lab.name} labs`, run: () => startLab(lab) };
-    const bin = bins.find(b => b.wait <= 0 && distance(player, b) < 1.5);
-    return bin ? { text: 'F: search the dustbin', run: () => searchBin(bin) } : null;
+    if (lab) return lab.wait > 0 ? { text: 'You have searched this lab recently' } : { text: `E: search ${lab.name}`, run: () => startLab(lab) };
+    const found = bags.find(b => b.wait <= 0 && player.h < 2 && distance(player, b) < 1.6);
+    if (found) return { text: 'E: search the bag', run: () => searchBag(found) };
+    const bin = bins.find(b => b.wait <= 0 && distance(player, b) < 1.8);
+    return bin ? { text: 'E: search the dustbin', run: () => searchBin(bin) } : null;
   }
 
   let dogTimer = 40;
   function update(dt, hasDog) {
-    for (const b of bins) {
-      if (b.wait > 0) b.wait -= dt;
-      b.lid.position.y = b.wait > 0 ? 1.08 : 0.91; b.lid.rotation.z = b.wait > 0 ? 0.45 : 0;
-    }
+    for (const b of bins) if (b.wait > 0) b.wait -= dt;
+    for (const b of bags) { if (b.wait > 0) b.wait -= dt; b.g.visible = b.wait <= 0; }
     for (const l of labs) if (l.wait > 0) l.wait -= dt;
     if (search) {
       if (distance(player, search.lab) > 3) { search = null; say('You walked away from the search'); }
@@ -266,5 +268,5 @@ export function createLoot(scene, player, combat, shelter, stats, say) {
     for (const id of recipes) { made.add(id); apply(id); }
   }
 
-  return { bag, made, wallet, bench, canteens, labs, bins, drops, update, drop, searchBin, craft, buy, eat, throwEmp, actionable, render, penalty, restore };
+  return { bag, made, wallet, bench, canteens, labs, bins, bags, drops, update, drop, searchBin, craft, buy, eat, throwEmp, actionable, render, penalty, restore };
 }

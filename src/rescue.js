@@ -6,12 +6,13 @@ import { blocked, addSolid } from './world.js';
 import { findPath, walkable, nearestFree } from './nav.js';
 import { sound } from './audio.js';
 
+const CAMPS = window.MAP.places.camps; // names are edited in editor.html
 const PETS = [
-  { kind: 'dog', name: 'Biscuit', camp: 'Canteen lawn', perk: 'digs up some change for you now and then' },
-  { kind: 'cat', name: 'Miso', camp: 'Kohli court', perk: 'spots bots from further away' },
-  { kind: 'bunny', name: 'Pepper', camp: 'Football ground', perk: 'helps you catch your breath faster' },
-  { kind: 'hamster', name: 'Peanut', camp: 'Guest house', perk: 'helps you heal faster' },
-];
+  { kind: 'dog', perk: 'digs up some change for you now and then' },
+  { kind: 'cat', perk: 'spots bots from further away' },
+  { kind: 'bunny', perk: 'helps you catch your breath faster' },
+  { kind: 'hamster', perk: 'helps you heal faster' },
+].map((p, i) => ({ ...p, name: CAMPS[i].pet, camp: i }));
 const loader = new GLTFLoader();
 const models = Object.fromEntries(await Promise.all(PETS.map(async p =>
   [p.kind, await loader.loadAsync(`assets/pets/animal-${p.kind}.glb`)])));
@@ -19,7 +20,7 @@ const models = Object.fromEntries(await Promise.all(PETS.map(async p =>
 function animalActor(kind) {
   const source = models[kind], model = clone(source.scene);
   const size = new THREE.Box3().setFromObject(source.scene).getSize(new THREE.Vector3());
-  model.scale.setScalar(0.75 / size.y);
+  model.scale.setScalar(0.5 / size.y);
   model.traverse(o => { if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; } });
   const object = new THREE.Group(); object.add(model);
   const mixer = new THREE.AnimationMixer(model);
@@ -62,7 +63,7 @@ function makeCage(scene, at) {
   }
   for (let k = -1.05; k <= 1.06; k += 0.35) for (const [x, z, front] of [[k, -1.05], [-1.05, k], [1.05, k], [k, 1.05, true]])
     box(front ? door : cage, '#b9c2c9', 0.06, 1.4, 0.06, x, 0.78, z);
-  cage.add(door); cage.position.set(at.x, 0, -at.y); scene.add(cage);
+  cage.add(door); cage.scale.setScalar(0.65); cage.position.set(at.x, 0, -at.y); scene.add(cage);
   return { group: cage, door };
 }
 
@@ -84,17 +85,17 @@ function makeShelter(scene, at) {
 }
 
 export function createRescue(scene, player, combat, say) {
-  const shelter = nearestFree(0, 48, 5);
+  const shelter = nearestFree(window.MAP.places.shelter.x, window.MAP.places.shelter.y, 5);
   makeShelter(scene, shelter);
   addSolid(shelter.x, shelter.y + 2.8, 1.1); // the hut
 
   const pets = PETS.map(p => {
-    const camp = combat.camps.find(c => c.name === p.camp);
+    const camp = combat.camps[p.camp];
     const actor = animalActor(p.kind), tag = label(p.name, '#163a5fcc');
     scene.add(actor.object, tag);
     const pet = { ...p, campAt: camp, actor, tag, cage: makeCage(scene, camp), state: 'caged',
       x: camp.x, y: camp.y, facing: Math.PI, hp: 30, path: [], repath: 0, goal: null, t: 0 };
-    pet.unsolid = addSolid(camp.x, camp.y, 1.25);
+    pet.unsolid = addSolid(camp.x, camp.y, 0.85);
     return pet;
   });
   const trail = []; // where the player has walked, newest first
@@ -115,7 +116,7 @@ export function createRescue(scene, player, combat, say) {
   function actionable() {
     for (const p of pets) {
       if (p.state === 'caged' && distance(player, p) < 3) return { pet: p, ...gate.check(p) };
-      if (p.state === 'down' && distance(player, p) < 2.5) return { pet: p, text: `F: comfort ${p.name}`, ready: true };
+      if (p.state === 'down' && distance(player, p) < 2.5) return { pet: p, text: `E: comfort ${p.name}`, ready: true };
     }
     return null;
   }
