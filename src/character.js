@@ -13,7 +13,7 @@ scatter.traverse(o => { if (o.isMesh) { o.material = o.material.clone(); o.mater
 const WEAPONS = { blaster: blaster.scene, scatter, baton: baton.scene };
 
 /** kind: 'hero' | 'robot'. Legs and body follow play(), the weapon arm can follow arm(). */
-export function makeActor(kind, height, tint) {
+export function makeActor(kind, height, tint, silhouette = false) {
   const source = kind === 'hero' ? hero : robot;
   const model = clone(source.scene);
   const size = new THREE.Box3().setFromObject(source.scene).getSize(new THREE.Vector3());
@@ -26,6 +26,17 @@ export function makeActor(kind, height, tint) {
     if (tint) o.material.color.set(tint);
     materials.push(o.material);
   });
+  if (silhouette) {
+    // drawn only where something is in front, after the scenery and before the character itself
+    const ghost = new THREE.MeshBasicMaterial({ color: '#7fd4ff', depthFunc: THREE.GreaterDepth, depthWrite: false });
+    const meshes = []; model.traverse(o => o.isMesh && meshes.push(o));
+    for (const m of meshes) {
+      const copy = new THREE.SkinnedMesh(m.geometry, ghost);
+      copy.position.copy(m.position); copy.quaternion.copy(m.quaternion); copy.scale.copy(m.scale);
+      m.parent.add(copy); copy.bind(m.skeleton, m.bindMatrix);
+      copy.renderOrder = 1; copy.frustumCulled = false; m.renderOrder = 2;
+    }
+  }
   const object = new THREE.Group(); object.add(model);
 
   const mixer = new THREE.AnimationMixer(model);

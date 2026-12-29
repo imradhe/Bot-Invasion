@@ -7,7 +7,7 @@ import { findPath, walkable, nearestFree } from './nav.js';
 import { sound } from './audio.js';
 
 const PETS = [
-  { kind: 'dog', name: 'Biscuit', camp: 'Canteen lawn' },
+  { kind: 'dog', name: 'Biscuit', camp: 'Canteen lawn', perk: 'digs up some change for you now and then' },
   { kind: 'cat', name: 'Miso', camp: 'Kohli court', perk: 'spots bots from further away' },
   { kind: 'bunny', name: 'Pepper', camp: 'Football ground', perk: 'helps you catch your breath faster' },
   { kind: 'hamster', name: 'Peanut', camp: 'Guest house', perk: 'helps you heal faster' },
@@ -132,7 +132,7 @@ export function createRescue(scene, player, combat, say) {
     p.unsolid();
     say(`${p.name} is free! Lead the way to the shelter.`); sound('clear');
     // a couple of bots come to take the pet back, partway home
-    combat.ambush({ x: p.x + (shelter.x - p.x) * 0.5, y: p.y + (shelter.y - p.y) * 0.5 }, ['scout', p.kind === 'dog' ? 'scout' : 'shooter']);
+    combat.ambush({ x: p.x + (shelter.x - p.x) * 0.5, y: p.y + (shelter.y - p.y) * 0.5 }, p.kind === 'dog' ? ['scout', 'scout', 'scout'] : ['scout', 'shooter', 'shooter', 'brute']);
     p.state = 'following'; p.hp = 30;
   }
   /** Put a pet straight into the shelter (loading a saved game). */

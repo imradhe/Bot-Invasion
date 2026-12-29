@@ -8,44 +8,59 @@
 <style>
   html,body{margin:0;height:100%;overflow:hidden;background:#111;font:14px system-ui,sans-serif;color:#fff}
   canvas{display:block}
-  .box{position:fixed;background:#000a;border-radius:8px;padding:8px 12px;pointer-events:none}
-  #minimap{position:fixed;top:12px;right:12px;width:180px;height:180px;border:3px solid #0009;border-radius:50%}
-  #place{bottom:12px;left:50%;transform:translateX(-50%);white-space:nowrap}
-  #place:empty{display:none}
-  #help{left:12px;bottom:12px}
-  .bar{width:200px;height:8px;background:#fff3;border-radius:4px;margin-bottom:6px}
-  .bar div{height:100%;border-radius:4px}
-  #health{background:#4cd964}
-  #stamina{background:#ffd23f}
-  #weapon{font-weight:600;margin-bottom:6px;white-space:pre}
-  #goal{top:12px;left:12px;max-width:300px}
-  #message{position:fixed;top:22%;width:100%;text-align:center;font-size:26px;font-weight:700;text-shadow:0 2px 8px #000;pointer-events:none}
-  #prompt{bottom:56px;left:50%;transform:translateX(-50%);font-size:18px;font-weight:600;text-align:center}
-  #prompt:empty{display:none}
-  #hurt{position:fixed;inset:0;box-shadow:inset 0 0 120px 30px #e00;opacity:0;transition:opacity .2s;pointer-events:none}
-  #menu{position:fixed;inset:0;display:grid;place-content:center;justify-items:center;text-align:center;background:#000a;z-index:2;padding:20px}
-  #menu[hidden]{display:none}
-  #items{margin-bottom:6px;color:#cfe3ff}
-  #bag{position:fixed;inset:0;display:grid;place-items:center;background:#0008;z-index:2;overflow:auto}
-  #bag[hidden]{display:none}
-  #bag>div{width:min(560px,92vw);background:#1b222b;border-radius:12px;padding:8px 20px;text-align:center;max-height:94vh;overflow:auto;box-sizing:border-box}
-  #bag-hint:empty{display:none}
-  #bag-hint{color:#ffb267}
-  #recipes{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:8px}
-  #recipes button{display:grid;gap:2px;text-align:left;font-size:13px;padding:10px 12px;background:#ffd23f}
-  #recipes b{font-size:15px}
-  button:disabled{background:#4a525c!important;color:#aab3bd;cursor:default}
-  #goal{white-space:pre-line}
-  #boss{top:84px;left:50%;transform:translateX(-50%);text-align:center;font-weight:700}
-  #boss[hidden]{display:none}
-  #boss .bar{width:min(360px,60vw);margin:6px 0 0}
-  #boss-bar{background:#c77dff}
-  #fresh{margin-top:10px;background:#fff3;color:#fff;font-size:14px;padding:6px 16px}
-  #fresh[hidden]{display:none}
-  button{font:inherit;font-size:18px;padding:10px 28px;border:0;border-radius:8px;background:#ffd23f;color:#111;cursor:pointer}
   canvas:not(#minimap){cursor:crosshair}
+  .box{position:fixed;background:#000a;border-radius:8px;padding:8px 12px;pointer-events:none}
+  .hud{position:fixed;pointer-events:none;text-shadow:-1px -1px 0 #000,1px -1px 0 #000,-1px 1px 0 #000,1px 1px 0 #000,0 2px 4px #000}
+  #radar{left:14px;bottom:14px;width:246px;background:#000c;border:3px solid #000c;border-radius:10px;overflow:hidden}
+  #minimap{display:block;width:240px;height:170px;margin:0 auto}
+  .bar{height:9px;background:#333;margin-top:3px}
+  .bar div{height:100%}
+  #health{background:#53c653}
+  #armour{background:#4aa8ff}
+  #stamina{background:#ffd23f}
+  #status{top:12px;right:16px;text-align:right;line-height:1.25}
+  #clock{font:700 24px ui-monospace,monospace}
+  #money{font:800 28px ui-monospace,monospace;color:#7ddc6f}
+  #weapon{font-weight:800;font-size:17px}
+  #ammo{font:700 20px ui-monospace,monospace}
+  #wanted{font-size:24px;color:#fff;letter-spacing:2px}
+  #wanted i{font-style:normal;color:#0006}
+  #items{right:14px;bottom:44px;display:flex;gap:6px}
+  #items div{background:#000b;border-radius:8px;padding:5px 7px;font-size:20px;min-width:30px;text-align:center}
+  #items b{display:block;font-size:13px}
+  #items .none{opacity:.4}
+  #place{right:16px;bottom:16px;font-size:18px;font-weight:700;font-style:italic}
+  #goal{white-space:pre-line}
+  #tally{font-size:12px;opacity:.9}
+  #prompt{bottom:120px;left:50%;transform:translateX(-50%);font-size:18px;font-weight:600;text-align:center}
+  #prompt:empty{display:none}
+  #message{position:fixed;top:22%;width:100%;text-align:center;font-size:24px;font-weight:700;text-shadow:0 2px 8px #000;pointer-events:none}
+  #boss{top:96px;left:50%;transform:translateX(-50%);text-align:center;font-weight:700}
+  #boss[hidden]{display:none}
+  #boss .bar{width:min(360px,60vw)}
+  #boss-bar{background:#c77dff}
+  #hurt,#low{position:fixed;inset:0;box-shadow:inset 0 0 120px 30px #e00;opacity:0;pointer-events:none}
+  #hurt{transition:opacity .2s}
+  #menu{position:fixed;inset:0;display:grid;place-content:center;justify-items:center;text-align:center;background:#000a;z-index:2;padding:20px;overflow:auto}
+  #menu[hidden],#bag[hidden],#fresh[hidden]{display:none}
+  #menu p{max-width:520px}
+  #controls{font-size:13px;opacity:.85}
+  button{font:inherit;font-size:18px;padding:10px 28px;border:0;border-radius:8px;background:#ffd23f;color:#111;cursor:pointer}
+  button:disabled{background:#4a525c!important;color:#aab3bd;cursor:default}
+  #fresh{margin-top:10px;background:#fff3;color:#fff;font-size:14px;padding:6px 16px}
+  #bag{position:fixed;inset:0;display:grid;place-items:center;background:#000b;z-index:2}
+  #bag>div{width:min(900px,94vw);max-height:92vh;overflow:auto;background:#161c24;border-radius:12px;padding:12px 20px;box-sizing:border-box;display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:20px}
+  #bag h2{margin:6px 0 10px}
+  #stats div{display:flex;justify-content:space-between;gap:12px;border-bottom:1px solid #fff1;padding:3px 0}
+  #stats b{text-align:right}
+  #shop-hint{color:#ffb267}
+  #shop-hint:empty{display:none}
+  #recipes{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px}
+  #recipes button{display:grid;gap:2px;text-align:left;font-size:13px;padding:8px 10px}
+  #recipes b{font-size:15px}
   #loading{position:fixed;inset:0;display:grid;place-content:center}
-  small{position:fixed;right:8px;bottom:6px;opacity:.8;text-shadow:0 0 3px #000}
+  small{position:fixed;left:270px;bottom:4px;opacity:.7;font-size:11px;text-shadow:0 0 3px #000}
+  @media (max-width:700px){small{left:8px;bottom:auto;top:100%;}#items{bottom:240px}}
 </style>
 <script type="importmap">
 {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}
@@ -53,19 +68,30 @@
 </head>
 <body>
 <div id="loading">Building the campus…</div>
-<canvas id="minimap" width="180" height="180"></canvas>
-<div id="place" class="box"></div>
-<div id="goal" class="box"></div>
+<div id="low"></div>
+<div id="hurt"></div>
+<div id="radar" class="hud">
+  <canvas id="minimap" width="240" height="170"></canvas>
+  <div class="bar"><div id="health"></div></div>
+  <div class="bar"><div id="armour"></div></div>
+  <div class="bar"><div id="stamina"></div></div>
+</div>
+<div id="status" class="hud"><div id="clock"></div><div id="money"></div><div id="weapon"></div><div id="ammo"></div><div id="wanted"></div></div>
+<div id="items" class="hud"></div>
+<div id="place" class="hud"></div>
+<div class="box" id="goal-box" style="top:12px;left:12px;max-width:300px"><div id="goal"></div><div id="tally"></div></div>
+<div id="prompt" class="box"></div>
 <div id="message"></div>
 <div id="boss" class="box" hidden>Overlord<div class="bar"><div id="boss-bar"></div></div></div>
-<div id="prompt" class="box"></div>
-<div id="hurt"></div>
-<div id="help" class="box"><div id="items"></div><div id="weapon"></div><div class="bar"><div id="health"></div></div><div class="bar"><div id="stamina"></div></div>WASD: walk · Shift: run · Space: dodge<br>Click: attack · 1 2 3: weapons · R: reload<br>F: use / search · I: inventory · H: snack · G: EMP<br>Q / E: camera · Scroll: zoom · P: pause · M: mute</div>
 <div id="bag" hidden><div>
-  <h2 id="bag-title"></h2><p id="bag-items"></p><p id="bag-hint"></p>
-  <div id="recipes"></div><p><button id="bag-close">Close</button></p>
+  <section><h2>Stats</h2><div id="stats"></div></section>
+  <section><h2 id="shop-title">Workbench</h2><p id="shop-hint"></p><div id="recipes"></div><p><button id="bag-close">Close</button></p></section>
 </div></div>
-<div id="menu" hidden><h1 id="title"></h1><p id="text"></p><button id="go">Play</button><button id="fresh" hidden>New game</button></div>
+<div id="menu" hidden>
+  <h1 id="title"></h1><p id="text"></p>
+  <p id="controls">WASD walk · Shift run · C sneak · Space dodge · Click attack · 1 2 3 weapons · R reload<br>F use / search / buy · H eat · G EMP · Tab stats and inventory · Q E camera · Scroll zoom · P pause · M mute</p>
+  <button id="go">Play</button><button id="fresh" hidden>New game</button>
+</div>
 <small>Unofficial fan project · Map © OpenStreetMap contributors (ODbL)</small>
 <script src="map.js"></script>
 <script type="module" src="src/main.js"></script>

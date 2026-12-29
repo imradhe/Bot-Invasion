@@ -36,7 +36,7 @@ export function createDayNight(scene, sun, hemisphere, lamps) {
       hemisphere.intensity = 0.55 + 1.05 * light;
       clock.offset.set(Math.cos((clock.time - 0.25) * Math.PI * 2) * 40, 25 + Math.abs(height) * 35, 20);
       material.opacity = clock.night * 0.55;
-      torch.intensity = clock.night * 22;
+      torch.intensity = clock.night * 14;
       torch.position.set(player.x, 3.2, -player.y);
     },
   });

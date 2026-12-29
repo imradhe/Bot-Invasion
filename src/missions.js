@@ -3,11 +3,11 @@ import { sound } from './audio.js';
 
 const ZONES = [
   { pet: 'dog', brief: 'Break the camp on the canteen lawn and walk Biscuit home.' },
-  { pet: 'cat', brief: 'Kohli court: the lock on Miso\'s cage is dead. Clear the camp and bring 2 batteries.' },
+  { pet: 'cat', brief: 'Kohli court: the lock on Miso\'s cage is dead. Clear the camp and bring 3 batteries (try the labs).' },
   { pet: 'bunny', brief: 'Football ground: a relay tower keeps calling bots. Destroy it and the camp.' },
   { pet: 'hamster', brief: 'Guest house: clear the camp, then stay by the cage while you hack the lock.' },
 ];
-const HACK_TIME = 20, BATTERIES = 2;
+const HACK_TIME = 35, BATTERIES = 3;
 
 export function createMissions({ combat, rescue, loot, player, say }) {
   const zones = ZONES.map(z => {
@@ -60,8 +60,8 @@ export function createMissions({ combat, rescue, loot, player, say }) {
       const near = Math.hypot(player.x - hack.pet.x, player.y - hack.pet.y) < 7;
       if (near) hack.done += dt;
       if ((hack.wave -= dt) <= 0) {
-        hack.wave = 8;
-        combat.ambush({ x: hack.pet.x + 16, y: hack.pet.y + 10 }, ['scout', 'scout']);
+        hack.wave = 7;
+        combat.ambush({ x: hack.pet.x + 16, y: hack.pet.y + 10 }, ['scout', 'scout', 'shooter']);
       }
       if (hack.done >= HACK_TIME) { const { pet } = hack; hack = null; pet.unlocked = true; rescue.release(pet); }
     }
@@ -79,7 +79,7 @@ export function createMissions({ combat, rescue, loot, player, say }) {
     const i = zones.findIndex(z => z.pet.state !== 'home'), z = zones[i];
     if (z.pet.state !== 'caged') return `Zone ${i + 1}: walk ${z.pet.name} to the shelter (green).`;
     if (hack) return `Zone ${i + 1}: hacking ${Math.floor(hack.done / HACK_TIME * 100)}%. Stay by the cage.`;
-    if (i === 0 && !combat.gun.owned.has('blaster')) return `Zone 1: ${z.brief} Crates and the workbench (orange) get you a blaster.`;
+    if (i === 0 && !combat.gun.owned.has('blaster')) return `Zone 1: ${z.brief} Sneak (C) up on stragglers; labs and dustbins may have parts for a blaster.`;
     return `Zone ${i + 1}: ${z.brief}`;
   }
 

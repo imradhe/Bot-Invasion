@@ -2,14 +2,14 @@
 
 A three.js game on a map of the IIIT Hyderabad campus. Unofficial, not made or endorsed by the institute.
 
-Rogue bots have caged the campus pets. Four zones unlock in order, each with its own mission; when all the pets are home, the Overlord lands.
+Rogue bots have caged the campus pets. Four zones unlock in order, then the Overlord lands.
 
 1. **Canteen lawn:** clear the camp and walk Biscuit home.
-2. **Kohli court:** Miso's cage needs 2 batteries.
+2. **Kohli court:** Miso's cage needs 3 batteries.
 3. **Football ground:** destroy the relay tower that calls bots.
-4. **Guest house:** hold your ground while you hack Peanut's lock.
+4. **Guest house:** hold out while you hack Peanut's lock.
 
-You start with a stun baton. Search crates and bins, pick up bot parts and craft at the workbench beside the shelter. Scouts rush you, brutes hit hard after a slow wind-up, shooters use buildings as cover, and dodge-rolling avoids all damage. Bots see less at night. Progress saves in your browser.
+It is meant to be hard. Patrols roam the campus, bots call each other, ammunition runs out and you barely heal on your own. Sneak (C), search dustbins and lab doors for parts (nothing is marked on the map), buy food at the canteens and craft at the workbench beside the shelter.
 
 **Play:** <https://imradhe.github.io/campus-pet-rescue/>
 
@@ -25,7 +25,7 @@ Then open <http://localhost:8000>.
 
 ## Controls
 
-WASD / arrows walk, Shift runs, Space rolls, click attacks, F uses or searches, 1 / 2 / 3 weapons, R reloads, I inventory, H eats a snack, G throws an EMP, Q / E turn the camera, scroll zooms, P pauses, M mutes.
+WASD / arrows walk, Shift runs, C sneaks, Space rolls, click attacks, 1 / 2 / 3 weapons, R reloads, F uses, searches or buys, H eats, G throws an EMP, Tab opens stats and inventory, Q / E turn the camera, scroll zooms, P pauses, M mutes.
 
 ## Art
 
@@ -33,4 +33,4 @@ Characters and weapons are from Kenney's [Mini Characters](https://kenney.nl/ass
 
 ## Credits
 
-Map data © OpenStreetMap contributors, [ODbL](https://www.openstreetmap.org/copyright), trimmed from [jupist/iiith3d](https://github.com/jupist/iiith3d). Rendering: [three.js](https://threejs.org) (MIT).
+The map is built by `tools/mkmap.py`. The ground mask `assets/ground.webp` is from the reference project. Map data © OpenStreetMap contributors, [ODbL](https://www.openstreetmap.org/copyright), trimmed from [jupist/iiith3d](https://github.com/jupist/iiith3d). Rendering: [three.js](https://threejs.org) (MIT).

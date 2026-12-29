@@ -1,5 +1,5 @@
 // Progress is kept in this browser's local storage.
-const KEY = 'campus-pet-rescue-v1';
+const KEY = 'campus-pet-rescue-v2';
 let discarded = false;
 
 export function loadSave() {
@@ -14,9 +14,13 @@ export function newGame() {
   location.reload();
 }
 
-export function snapshot({ player, clock, combat, rescue, loot, missions }) {
+export function snapshot({ player, clock, combat, rescue, loot, missions, stats }) {
   return {
-    player: { x: player.x, y: player.y, hp: player.hp },
+    player: { x: player.x, y: player.y, hp: player.hp, armour: player.armour },
+    money: loot.wallet.money,
+    ammo: combat.gun.ammo,
+    reserve: combat.gun.reserve,
+    stats,
     time: clock.time,
     weapon: combat.gun.weapon,
     destroyed: combat.destroyed,
@@ -27,7 +31,7 @@ export function snapshot({ player, clock, combat, rescue, loot, missions }) {
     boss: missions.state.bossDefeated,
   };
 }
-export function restore(data, { player, clock, combat, rescue, loot, missions }) {
+export function restore(data, { player, clock, combat, rescue, loot, missions, stats }) {
   Object.assign(player, data.player);
   clock.time = data.time;
   combat.destroyed = data.destroyed;
@@ -37,7 +41,10 @@ export function restore(data, { player, clock, combat, rescue, loot, missions })
     pet.unlocked = saved.unlocked;
     if (saved.home) rescue.sendHome(pet);
   }
-  loot.restore(data.bag, data.made);
+  loot.restore(data.bag, data.made, data.money);
+  Object.assign(combat.gun.ammo, data.ammo);
+  Object.assign(combat.gun.reserve, data.reserve);
+  Object.assign(stats, data.stats);
   missions.state.bossDefeated = data.boss;
   missions.refresh();
 }
