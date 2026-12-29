@@ -160,6 +160,7 @@ export function createCombat(scene, player, say, onDestroy) {
     if (b.repath <= 0) {
       b.repath = 0.5 + Math.random() * 0.3;
       b.path = walkable(b, goal, 0.45) ? [] : findPath(b, goal);
+      while (b.path.length > 1 && walkable(b, b.path[1], 0.45)) b.path.shift(); // cut the grid's zigzags
     }
     while (b.path.length && distance(b, b.path[0]) < 0.8) b.path.shift();
     if (b.path.length) next = b.path[0];
@@ -288,20 +289,27 @@ export function createCombat(scene, player, say, onDestroy) {
       }
       const arm = b.state === 'windup' ? (b.kind === 'shooter' ? 'holding-right-shoot' : 'attack-melee-right')
         : b.kind === 'shooter' && b.state === 'chase' ? 'holding-right' : null;
-      const gait = b.moving > 2 ? 'sprint' : b.moving ? 'walk' : 'idle';
-      b.actor.pose(gait, { speed: gait === 'walk' ? b.moving / (h * 1.4) : gait === 'sprint' ? b.moving / (h * 2.8) : 1, armPose: arm });
-      b.actor.object.position.set(b.x, 0.08, -b.y);
-      b.actor.object.rotation.y = b.facing;
+      // draw a little behind the thinking, so steps, shoves and turns come out rounded
+      if (b.sx === undefined || Math.hypot(b.x - b.sx, b.y - b.sy) > 3) { b.sx = b.x; b.sy = b.y; b.sf = b.facing; b.pace = 0; }
+      const k = 1 - Math.exp(-dt * 14), px = b.sx, py = b.sy;
+      b.sx += (b.x - b.sx) * k; b.sy += (b.y - b.sy) * k;
+      b.sf += Math.atan2(Math.sin(b.facing - b.sf), Math.cos(b.facing - b.sf)) * (1 - Math.exp(-dt * 12));
+      b.pace += (Math.hypot(b.sx - px, b.sy - py) / dt - b.pace) * (1 - Math.exp(-dt * 8));
+      b.running = b.pace > (b.running ? 1.8 : 2.4);
+      const gait = b.running ? 'sprint' : b.pace > 0.2 ? 'walk' : 'idle';
+      b.actor.pose(gait, { speed: gait === 'walk' ? b.pace / (h * 1.4) : gait === 'sprint' ? b.pace / (h * 2.8) : 1, armPose: arm });
+      b.actor.object.position.set(b.sx, 0.08, -b.sy);
+      b.actor.object.rotation.y = b.sf;
     }
     b.actor.update(dt);
     b.ring.visible = b.state === 'windup' || b.state === 'alert';
     b.ring.material.color.set(b.state === 'alert' ? '#ffd23f' : '#ff3b30');
-    b.ring.position.set(b.x, 0.16, -b.y);
+    b.ring.position.set(b.sx ?? b.x, 0.16, -(b.sy ?? b.y));
     b.ring.scale.setScalar(b.state !== 'windup' ? 0.8 : b.kind === 'brute' ? 1.8 : b.kind === 'boss' ? (b.attack === 'slam' ? 5.5 : 2.4) : 1);
     const hurt = b.state !== 'dead' && b.hp < b.K.hp;
     b.back.visible = b.front.visible = hurt;
     if (hurt) {
-      b.back.position.set(b.x, h + 0.4, -b.y); b.back.scale.set(1.24, 0.18, 1);
+      b.back.position.set(b.sx ?? b.x, h + 0.4, -(b.sy ?? b.y)); b.back.scale.set(1.24, 0.18, 1);
       b.front.position.copy(b.back.position); b.front.center.set(0.6 / Math.max(0.01, 1.2 * b.hp / b.K.hp), 0.5);
       b.front.scale.set(1.2 * b.hp / b.K.hp, 0.12, 1);
     }

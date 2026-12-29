@@ -73,4 +73,7 @@ out = out.replace('buildProps({', 'w.cars = []; w.bikes = []; buildProps({')
 bins = "extra.lamps.filter((_, i) => i % 3 === 0).map(l => ({ x: l[0] + Math.cos(l[3] + 1.2) * 1.5, y: -(l[2] - Math.sin(l[3] + 1.2) * 1.5) }))"
 assert 'extra.lamps.filter((_, i) => i % 3 === 0)' in open('vendor/iiith3d/props.js').read()
 out = out.replace('return { w, fl, q, sky,', f'const bins = {bins};\n  return {{ bins, w, fl, q, sky,')
+# 'high' runs laptops hot, so it is only used when asked for with ?q=high
+assert "/nvidia|radeon|apple m|geforce/i.test(gpu) ? 'high' : 'medium'" in out
+out = out.replace("/nvidia|radeon|apple m|geforce/i.test(gpu) ? 'high' : 'medium'", "'medium' /* 'high' runs laptops hot: add ?q=high to ask for it */")
 open('src/campus.js', 'w').write(out)

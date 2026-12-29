@@ -32,10 +32,12 @@ $('load-text').textContent = 'Hiding the loot and posting the guards…';
 await new Promise(r => setTimeout(r, 30));
 const TH = campus.TH; // terrain height at a scene position
 function resize() {
-  const pr = Math.min(devicePixelRatio, campus.q.pr);
+  const pr = Math.min(devicePixelRatio, Math.max(campus.q.pr, 1.25));
+  idle = 0;
   renderer.setPixelRatio(pr); renderer.setSize(innerWidth, innerHeight); campus.post.size(innerWidth, innerHeight, pr);
   camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
 }
+let idle = 0; // frames drawn since the game was paused
 addEventListener('resize', resize); resize();
 // everything the game adds from here on moves: it is redrawn into shadows, and set on the terrain at render time
 const addStatic = scene.add.bind(scene);
@@ -45,7 +47,7 @@ character.object.scale.set(0.88, 1, 0.88); // slimmer, to sit well beside the ca
 scene.add(character.object);
 
 // map position: x east, y north
-const player = { ...M.places.start, facing: Math.PI, speed: 0, stamina: 1, roll: 0, rx: 0, ry: 0, hp: 100, safe: 0, stride: 0, armour: 0, vx: 0, vy: 0, sneaking: false, h: 0, vy: 0, lift: 0, air: false };
+const player = { ...M.places.start, facing: Math.PI, speed: 0, stamina: 1, roll: 0, rx: 0, ry: 0, hp: 100, safe: 0, stride: 0, armour: 0, vx: 0, vy: 0, sneaking: false, h: 0, vy: 0, lift: 0, air: false, wx: 0, wy: 0, pace: 0, sprinting: false, shown: 0 };
 player.h = floorAt(player.x, player.y);
 const stats = { bins: 0, labs: 0, earned: 0, spent: 0, deaths: 0, walked: 0, played: 0 };
 const START = { x: player.x, y: player.y };
@@ -216,15 +218,18 @@ function update(dt) {
   player.stamina = THREE.MathUtils.clamp(player.stamina + (running ? -0.16 : rescue.has('bunny') ? 0.3 : 0.16) * dt, 0, 1);
 
   const target = len ? (running ? RUN : player.sneaking ? 1.6 : WALK) : 0;
-  player.speed += (target - player.speed) * Math.min(1, dt * 12);
+  // build up and shed speed instead of starting, stopping and turning on the spot
+  const ease = 1 - Math.exp(-dt * (len ? 11 : 15));
+  player.wx += ((len ? dx / len : 0) * target - player.wx) * ease;
+  player.wy += ((len ? dy / len : 0) * target - player.wy) * ease;
+  player.speed = Math.hypot(player.wx, player.wy);
   const before = [player.x, player.y];
   if (player.roll > 0) {
     player.roll -= dt;
     move(player.rx * ROLL * dt, player.ry * ROLL * dt);
-  } else if (len) {
-    dx /= len; dy /= len;
-    move(dx * player.speed * dt, dy * player.speed * dt);
-    const want = Math.atan2(dx, -dy);
+  } else if (player.speed > 0.05) {
+    move(player.wx * dt, player.wy * dt);
+    const want = Math.atan2(player.wx, -player.wy);
     const turn = Math.atan2(Math.sin(want - player.facing), Math.cos(want - player.facing));
     player.facing += turn * Math.min(1, dt * 14);
   }
@@ -233,14 +238,17 @@ function update(dt) {
   const moved = Math.hypot(player.vx, player.vy);
   stats.walked += moved * dt;
   gravity(dt);
+  player.shown = player.air || Math.abs(player.h - player.shown) > 1.5 ? player.h : player.shown + (player.h - player.shown) * (1 - Math.exp(-dt * 12));
   character.object.position.set(player.x, 0.08, -player.y);
   const gun = combat.gun, baton = gun.weapon === 'baton';
   if (player.roll <= 0 && (firing || aiming || gun.aiming > 0 || gun.swing > 0)) face();
   character.object.rotation.y = player.facing;
-  const gait = player.air ? 'jump' : player.roll > 0 || (player.sneaking && moved < 0.2) ? 'crouch' : moved > 4 ? 'sprint' : moved > 0.2 ? 'walk' : 'idle';
+  player.pace += (moved - player.pace) * (1 - Math.exp(-dt * 12));
+  player.sprinting = player.pace > (player.sprinting ? 3.6 : 4.4); // two thresholds, so the gait does not flicker
+  const gait = player.air ? 'jump' : player.roll > 0 || (player.sneaking && player.pace < 0.25) ? 'crouch' : player.sprinting ? 'sprint' : player.pace > 0.25 ? 'walk' : 'idle';
   const armPose = player.roll > 0 ? null : gun.swing > 0 ? 'attack-melee-right'
     : !baton && (gun.aiming > 0 || firing || aiming) ? 'holding-right-shoot' : !baton ? 'holding-right' : null;
-  character.pose(gait, { speed: gait === 'walk' ? moved / 2.6 : gait === 'sprint' ? moved / 5.5 : 1, armPose });
+  character.pose(gait, { speed: gait === 'walk' ? player.pace / 2.6 : gait === 'sprint' ? player.pace / 5.5 : 1, armPose });
   character.update(dt);
   if (moved > 0.5 && !player.air && !player.sneaking && player.roll <= 0 && (player.stride += moved * dt) > 1.3) { player.stride = 0; sound('step'); }
   combat.sightRange = 26 - clock.night * 8; // bots see less after dark
@@ -268,7 +276,7 @@ function clearance(pitch, distance) {
   return 1;
 }
 function follow(dt, snap) {
-  const base = TH(player.x, -player.y) + player.h;
+  const base = TH(player.x, -player.y) + (snap ? player.h : player.shown);
   const distance = inside ? Math.min(view.distance, 3.4) : aiming ? view.distance * 0.6 : view.distance, pitch = inside ? Math.min(view.pitch, 0.4) : view.pitch;
   look.set(player.x, base + 1.45, -player.y);
   const clear = clearance(pitch, distance);
@@ -305,8 +313,9 @@ function render(dt) {
   campus.people.update(time, dt, walker.p, camera);
   for (const o of scene.children) if (o.userData.game && !o.isLight) {
     const mine = o === character.object;
-    const up = TH(o.position.x, o.position.z) + (mine ? player.h : floorAt(o.position.x, -o.position.z));
-    o.position.y += up; lifted.push(o, o.position.y - up);
+    let floor = mine ? player.shown : floorAt(o.position.x, -o.position.z);
+    if (!mine) { const was = o.userData.floor; if (was !== undefined && Math.abs(floor - was) < 1.5) floor = was + (floor - was) * (1 - Math.exp(-dt * 12)); o.userData.floor = floor; }
+    o.position.y += TH(o.position.x, o.position.z) + floor; const up = TH(o.position.x, o.position.z) + floor; lifted.push(o, o.position.y - up);
   }
   renderer.info.reset();
   campus.post.render(1 + (inside ? 0.06 : 0) + 0.55 * clock.night, time);
@@ -414,7 +423,7 @@ const saved = loadSave();
 if (saved) restore(saved, game);
 // the map may have been edited since the game was saved
 if (outside(player.x, player.y, RADIUS)) Object.assign(player, nearestFree(START.x, START.y, 1));
-player.h = floorAt(player.x, player.y, player.h);
+player.h = player.shown = floorAt(player.x, player.y, player.h);
 combat.reset(); // patrols, plus the camps that are open
 missions.refresh();
 let sinceSave = 0;
@@ -430,8 +439,11 @@ document.title = M.places.title;
 show(M.places.title, M.places.intro, saved ? 'Continue' : 'Play');
 $('fresh').hidden = !saved;
 $('fresh').onclick = () => { if (confirm('Erase your saved progress and start again?')) newGame(); };
+const FRAME = 1000 / 60;
 let last = performance.now();
 if (!PLANNING) renderer.setAnimationLoop(now => {
+  if (document.hidden || now - last < FRAME - 2) return;
+  if (!paused) idle = 0; else if (++idle > 30) { last = now; return; }
   const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000)); last = now;
   if (!paused) { update(dt); clock.update(dt, player); }
   follow(dt);

@@ -150,7 +150,10 @@ export function createRescue(scene, player, combat, say) {
 
   function move(p, goal, speed, dt) {
     p.repath -= dt;
-    if (p.repath <= 0) { p.repath = 0.6; p.path = walkable(p, goal, 0.25) ? [] : findPath(p, goal); }
+    if (p.repath <= 0) {
+      p.repath = 0.6; p.path = walkable(p, goal, 0.25) ? [] : findPath(p, goal);
+      while (p.path.length > 1 && walkable(p, p.path[1], 0.25)) p.path.shift();
+    }
     while (p.path.length && distance(p, p.path[0]) < 0.8) p.path.shift();
     const next = p.path[0] || goal, d = distance(p, next);
     if (d < 0.1) return 0;
@@ -174,7 +177,9 @@ export function createRescue(scene, player, combat, say) {
         const target = behind(1.6 + place++ * 1.1), gap = distance(p, target);
         if (distance(p, player) > 35) { p.x = target.x; p.y = target.y; } // hopelessly lost: catch up
         const moved = gap > 0.4 ? move(p, target, Math.min(7.5, 1 + gap * 3), dt) : 0;
-        if (moved > 3) { anim = 'run'; speed = moved / 5; } else if (moved > 0.2) { anim = 'walk'; speed = moved / 1.5; }
+        p.pace = (p.pace || 0) + (moved - (p.pace || 0)) * (1 - Math.exp(-dt * 6));
+        p.running = p.pace > (p.running ? 2.4 : 3.4);
+        if (p.running) { anim = 'run'; speed = p.pace / 5; } else if (p.pace > 0.25) { anim = 'walk'; speed = p.pace / 1.5; }
         if (distance(p, shelter) < 4.5) {
           p.state = 'home'; p.goal = null; p.t = 0; sound('clear');
           say(`${p.name} is safe!${p.perk ? ` ${p.name} ${p.perk}.` : ''}`);

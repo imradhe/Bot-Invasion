@@ -54,14 +54,18 @@ export function makeActor(kind, height, tint, silhouette = false) {
   const current = { main: null, arm: null };
   function set(slot, next, once, speed) {
     if (current[slot] === next) { if (next) next.timeScale = speed; return; }
-    current[slot]?.fadeOut(0.12);
+    const was = current[slot], moving = a => a && /^(walk|sprint)\//.test(a.getClip().name);
+    const fade = slot === 'main' ? 0.22 : 0.12;
+    was?.fadeOut(fade);
     current[slot] = next;
     if (!next) return;
     next.reset();
     next.setLoop(once ? THREE.LoopOnce : THREE.LoopRepeat);
     next.clampWhenFinished = once;
     next.timeScale = speed;
-    next.fadeIn(0.12).play();
+    next.fadeIn(fade).play();
+    // walking into a run carries on from the same point of the stride
+    if (moving(was) && moving(next)) next.time = was.time / was.getClip().duration * next.getClip().duration;
   }
 
   const hand = model.getObjectByName('arm-right');

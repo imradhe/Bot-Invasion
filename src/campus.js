@@ -15,7 +15,7 @@ const Q = {
 export async function buildCampus(R, scene, cam, progress = () => {}) {
   setAniso(Math.min(8, R.capabilities.getMaxAnisotropy()));
   const gi = R.getContext().getExtension('WEBGL_debug_renderer_info'), gpu = gi ? R.getContext().getParameter(gi.UNMASKED_RENDERER_WEBGL) : '';
-  const qn = Q[new URLSearchParams(location.search).get('q')] ? new URLSearchParams(location.search).get('q') : /nvidia|radeon|apple m|geforce/i.test(gpu) ? 'high' : 'medium', q = Q[qn];
+  const qn = Q[new URLSearchParams(location.search).get('q')] ? new URLSearchParams(location.search).get('q') : 'medium' /* 'high' runs laptops hot: add ?q=high to ask for it */, q = Q[qn];
   const breathe = (n, p, t) => { progress(p, t); return new Promise(r => setTimeout(r, 0)); };
   const get = n => fetch(`data/${n}.json`).then(r => { if (!r.ok) throw Error(`data/${n}.json returned ${r.status}`); return r.json(); });
   const [w, fl] = await Promise.all([get('world'), get('floors'), loadTerrain()]); w.solid = [...(w.solid || []), ...hardAreas()];
