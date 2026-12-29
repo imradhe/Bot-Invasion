@@ -68,7 +68,7 @@ function makeCage(scene, at) {
 }
 
 function makeShelter(scene, at) {
-  const g = new THREE.Group(); g.position.set(at.x, 0, -at.y);
+  const g = new THREE.Group(); g.position.set(at.x, 0, -at.y); g.scale.setScalar(0.85); // to sit on the amphitheatre stage
   const pad = new THREE.Mesh(new THREE.CircleGeometry(4.6, 32).rotateX(-Math.PI / 2), new THREE.MeshLambertMaterial({ color: '#d9c58f' }));
   pad.position.y = 0.1; pad.receiveShadow = true; g.add(pad);
   // fence with a gap facing the camera
@@ -85,9 +85,9 @@ function makeShelter(scene, at) {
 }
 
 export function createRescue(scene, player, combat, say) {
-  const shelter = nearestFree(window.MAP.places.shelter.x, window.MAP.places.shelter.y, 5);
+  const shelter = nearestFree(window.MAP.places.shelter.x, window.MAP.places.shelter.y, 3);
   makeShelter(scene, shelter);
-  addSolid(shelter.x, shelter.y + 2.8, 1.1); // the hut
+  addSolid(shelter.x, shelter.y + 2.4, 1); // the hut
 
   const pets = PETS.map(p => {
     const camp = combat.camps[p.camp];

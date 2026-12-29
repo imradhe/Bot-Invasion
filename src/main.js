@@ -182,7 +182,9 @@ function move(dx, dy) {
     campus.world.resolve(q, 0.3, player.h);
     if (outside(q.x, -q.z, RADIUS)) return;
     player.x = q.x; player.y = -q.z;
-    if (!player.air) { const g = floorAt(player.x, player.y, player.h, 0.5); if (Math.abs(g - player.h) < 0.55) player.h = g; }
+    // the amphitheatre stage is a knee-high step: walk straight up onto it
+    const climb = Math.hypot(player.x + 111.8, player.y - 290.7) < 17 ? 0.8 : 0.5;
+    if (!player.air) { const g = floorAt(player.x, player.y, player.h, climb); if (Math.abs(g - player.h) < climb + 0.05) player.h = g; }
   }
 }
 // jumping and falling
