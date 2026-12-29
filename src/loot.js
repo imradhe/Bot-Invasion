@@ -11,8 +11,8 @@ export const ITEMS = {
   scrap: { label: 'Scrap', icon: '🔩', color: '#b8c2cc' },
   battery: { label: 'Battery', icon: '🔋', color: '#57e06b' },
   circuit: { label: 'Circuit', icon: '💾', color: '#4cc9ff' },
-  snack: { label: 'Samosa', icon: '🥟', color: '#ff9f43' },
-  meal: { label: 'Biryani', icon: '🍛', color: '#ffd166' },
+  snack: { label: 'Snack', icon: '🥟', color: '#ff9f43' },
+  meal: { label: 'Meal', icon: '🍛', color: '#ffd166' },
   emp: { label: 'EMP', icon: '💥', color: '#7fd8ff' },
 };
 const RECIPES = [
@@ -26,8 +26,7 @@ const RECIPES = [
   { id: 'magazine', name: 'Big magazines', note: 'Blaster 18, scatter gun 8 per load', cost: { scrap: 10, circuit: 3 }, once: true },
 ];
 const PLACES = window.MAP.places;
-const NOTES = { chai: 'Drink now: +10 health, full stamina', snack: 'Carry it: +30 health', meal: 'Carry it: +80 health' };
-const MENU = PLACES.menu.map(m => ({ ...m, note: NOTES[m.id] }));
+const NOTES = { drink: 'Drink now: +10 health, full stamina', snack: 'Carry it: +30 health', meal: 'Carry it: +80 health' };
 const BIN_REFILL = 240, LAB_REFILL = 200, LAB_TIME = 5;
 
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -59,7 +58,17 @@ export function createLoot(scene, player, combat, shelter, stats, say) {
   }
 
   // ---------- canteen counters and lab rooms, where the campus really has them ----------
-  const canteens = PLACES.canteens.map(({ n: name, x, y }) => ({ name, ...nearestFree(x, y, 0.5) }));
+  const canteens = PLACES.canteens.map(({ n: name, x, y, menu, hours }) => {
+    return { name, menu, hours, ...nearestFree(x, y, 0.5) };
+  });
+  for (const c of canteens) { const sign = label(c.name, '#8c2f23dd', 110); const g = spot(c.x, c.y); sign.position.y = 2.7; g.add(sign); }
+  const loot = {}; // main.js adds the clock
+  /** What a canteen is selling at this hour; none when it is shut. */
+  function selling(c) {
+    if (!c.hours) return c.menu || [];
+    const hour = (loot.clock?.time ?? 0.4) * 24;
+    return c.hours.find(h => hour >= h.from && hour < h.to)?.menu || [];
+  }
   const labs = PLACES.labs.map(({ n: name, x, y }) => ({ name, ...nearestFree(x, y, 0.45), wait: 0 }));
 
   // ---------- the campus's own waste bins ----------
@@ -67,12 +76,12 @@ export function createLoot(scene, player, combat, shelter, stats, say) {
 
   // ---------- rooms on the ground floor of the academic blocks: forgotten bags, and bots on guard ----------
   const rooms = [];
-  for (const id in campus.fl) {
+  for (const id of ['himalaya']) { // the only block that is open
     const F = campus.fl[id];
     const doors = F.entry.filter(e => !e[3] && e.length > 5).map(e => { const [x, y] = campus.wp(id, e[0] + e[4] * 2, e[1] + e[5] * 2); return { x, y }; });
     const all = F.floors[0].rooms.map(r => { const [x, y] = campus.wp(id, r[2], r[3]); return { x, y }; });
     let kept = 0;
-    for (let k = 0; k < all.length && kept < 9; k++) {
+    for (let k = 0; k < all.length && kept < 20; k++) {
       const at = nearestFree(...Object.values(all[(k * 7) % all.length]), 0.45);
       // the clear spot must still be indoors
       const t = campus.w.xf[id], dx = at.x - t.o[0], dy = at.y - t.o[1], uv = [dx * t.r[0] + dy * t.r[1], dx * t.d[0] + dy * t.d[1]];
@@ -181,12 +190,11 @@ export function createLoot(scene, player, combat, shelter, stats, say) {
     sound('clear'); say(`Crafted: ${r.name}`); render();
     return true;
   }
-  function buy(id) {
-    const item = MENU.find(m => m.id === id);
+  function buy(item) {
     if (!nearCanteen() || wallet.money < item.price) return false;
     wallet.money -= item.price; stats.spent += item.price;
-    if (id === 'chai') { player.hp = Math.min(100, player.hp + 10); player.stamina = 1; }
-    else bag[id]++;
+    if (item.kind === 'drink') { player.hp = Math.min(100, player.hp + 10); player.stamina = 1; }
+    else bag[item.kind]++;
     sound('pickup'); say(`Bought: ${item.name}`); render();
     return true;
   }
@@ -215,7 +223,7 @@ export function createLoot(scene, player, combat, shelter, stats, say) {
     document.getElementById('shop-title').textContent = canteen ? canteen.name : 'Workbench';
     document.getElementById('shop-hint').textContent = canteen || bench ? '' : 'Stand at the workbench beside the shelter to craft. Canteens sell food.';
     document.getElementById('recipes').replaceChildren(...(canteen
-      ? MENU.map(m => button(m.name, m.note, `₹${m.price}`, wallet.money >= m.price, () => buy(m.id)))
+      ? selling(canteen).map(m => button(m.name, NOTES[m.kind], `₹${m.price}`, wallet.money >= m.price, () => buy(m)))
       : RECIPES.map(r => button(r.name + (r.once && made.has(r.id) ? ' ✓' : ''), r.note,
         r.once && made.has(r.id) ? 'Made' : Object.entries(r.cost).map(([k, n]) => `${n} ${ITEMS[k].label.toLowerCase()}`).join(', '),
         bench && allowed(r) && affordable(r), () => craft(r.id)))));
@@ -223,15 +231,15 @@ export function createLoot(scene, player, combat, shelter, stats, say) {
 
   function actionable() {
     if (search) return { text: `Searching… ${Math.floor(search.t / LAB_TIME * 100)}%  (stay at the door)` };
-    if (nearBench()) return { text: 'E: use the workbench', menu: true };
+    if (nearBench()) return { text: 'F: use the workbench', menu: true };
     const canteen = nearCanteen();
-    if (canteen) return { text: `E: order at ${canteen.name}`, menu: true };
+    if (canteen) return selling(canteen).length ? { text: `F: order at ${canteen.name}`, menu: true } : { text: `${canteen.name} is closed now` };
     const lab = labs.find(l => distance(player, l) < 2.2);
-    if (lab) return lab.wait > 0 ? { text: 'You have searched this lab recently' } : { text: `E: search ${lab.name}`, run: () => startLab(lab) };
+    if (lab) return lab.wait > 0 ? { text: 'You have searched this lab recently' } : { text: `F: search ${lab.name}`, run: () => startLab(lab) };
     const found = bags.find(b => b.wait <= 0 && player.h < 2 && distance(player, b) < 1.6);
-    if (found) return { text: 'E: search the bag', run: () => searchBag(found) };
+    if (found) return { text: 'F: search the bag', run: () => searchBag(found) };
     const bin = bins.find(b => b.wait <= 0 && distance(player, b) < 1.8);
-    return bin ? { text: 'E: search the dustbin', run: () => searchBin(bin) } : null;
+    return bin ? { text: 'F: search the dustbin', run: () => searchBin(bin) } : null;
   }
 
   let dogTimer = 40;
@@ -268,5 +276,5 @@ export function createLoot(scene, player, combat, shelter, stats, say) {
     for (const id of recipes) { made.add(id); apply(id); }
   }
 
-  return { bag, made, wallet, bench, canteens, labs, bins, bags, drops, update, drop, searchBin, craft, buy, eat, throwEmp, actionable, render, penalty, restore };
+  return Object.assign(loot, { bag, made, wallet, bench, canteens, labs, bins, bags, drops, update, drop, searchBin, craft, buy, eat, throwEmp, actionable, render, penalty, restore });
 }

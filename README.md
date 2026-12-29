@@ -25,7 +25,7 @@ Then open <http://localhost:8000>.
 
 ## Controls
 
-Mouse looks around, WASD / arrows move, Shift sprints, Space jumps, C crouches, Q dodges, E interacts. Left click attacks, right click aims, 1 / 2 / 3 or the wheel switch weapons, R reloads, H eats, G throws an EMP, V changes camera distance, Tab opens stats and inventory, Esc pauses, M mutes.
+Mouse looks around, WASD / arrows move, Shift sprints, Space jumps, C crouches, Q dodges, E eats, F does every action (search, buy, free, workbench). Left click attacks, right click aims, 1 / 2 / 3 or the wheel switch weapons, R reloads, G throws an EMP, V changes camera distance, Tab opens stats and inventory, Esc pauses, M mutes.
 
 ## Art
 

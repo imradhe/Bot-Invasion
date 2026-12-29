@@ -7,6 +7,7 @@
   html,body{margin:0;height:100%;font:14px system-ui,sans-serif;background:#14181d;color:#eee}
   body{display:flex;flex-direction:column}
   header{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 12px}
+  select{font:inherit;padding:6px;border-radius:6px}
   button{font:inherit;padding:6px 12px;border:0;border-radius:6px;background:#38414d;color:#fff;cursor:pointer}
   button.save{background:#ffd23f;color:#111;font-weight:700}
   button:disabled{opacity:.4;cursor:default}
@@ -17,6 +18,7 @@
 <body>
 <header>
   <b>Wall builder</b>
+  <select id="which" aria-label="Which wall"></select>
   <button id="new">Draw a new wall</button>
   <button id="outline">Use the real campus outline</button>
   <button id="close">Close the loop (Enter)</button>
@@ -33,8 +35,15 @@ const $ = id => document.getElementById(id);
 const M = window.MAP, P = M.places;
 const outline = (await (await fetch('data/world.json')).json()).campus.map(p => [+p[0].toFixed(1), +p[1].toFixed(1)]);
 // one loop only: a single closed wall cannot leave a gap
-let wall = (M.boundary[0] || []).map(p => [...p]), closed = wall.length > 2, dirty = false, note = '';
+M.enclosures ||= [];
+// -1 is the campus boundary; the others are walled blocks nobody can enter
+let target = -1, wall, closed, dirty = false, note = '';
 const history = [];
+function load() {
+  wall = ((target < 0 ? M.boundary[0] : M.enclosures[target].p) || []).map(p => [...p]); closed = wall.length > 2; history.length = 0;
+}
+function store() { if (target < 0) M.boundary = [wall]; else M.enclosures[target].p = wall; }
+load();
 const keep = () => history.push(JSON.stringify([wall, closed]));
 
 const spots = [['Start', P.start], ['Shelter', P.shelter], ['Workbench', P.bench], ...P.canteens.map(c => [c.n, c]), ...P.labs.map(c => [c.n, c]), ...P.camps.map(c => [`Camp: ${c.n}`, c])];
@@ -64,7 +73,11 @@ const map = createMap($('c'), (g, to) => {
     for (const [a, b] of bad) { g.beginPath(); g.moveTo(...to(a)); g.lineTo(...to(b)); g.strokeStyle = '#ff2d2d'; g.lineWidth = 6; g.stroke(); }
     wall.forEach((p, i) => { g.beginPath(); g.arc(...to(p), i === 0 && !closed ? 9 : 5, 0, 7); g.fillStyle = i === 0 && !closed ? '#7df9a0' : '#fff'; g.fill(); g.lineWidth = 1.5; g.strokeStyle = '#000'; g.stroke(); });
   }
-  const left = closed ? spots.filter(([, p]) => !inside([p.x, p.y])) : [];
+  const left = closed ? spots.filter(([, p]) => inside([p.x, p.y]) !== (target < 0)) : [];
+  for (const other of [target < 0 ? null : M.boundary[0], ...M.enclosures.filter((_, i) => i !== target).map(e => e.p)]) {
+    if (!other?.length) continue;
+    g.beginPath(); other.forEach((p, i) => g[i ? 'lineTo' : 'moveTo'](...to(p))); g.closePath(); g.strokeStyle = '#ffffff88'; g.lineWidth = 2; g.stroke();
+  }
   for (const [name, p] of spots) {
     g.beginPath(); g.arc(...to([p.x, p.y]), 4, 0, 7); g.fillStyle = left.some(l => l[1] === p) ? '#ff2d2d' : '#4cc9ff'; g.fill();
     if (map.view.k > 2.2) { g.fillStyle = '#fff'; g.font = '11px system-ui'; g.textAlign = 'left'; const [x, y] = to([p.x, p.y]); g.fillText(name, x + 6, y + 4); }
@@ -74,7 +87,7 @@ const map = createMap($('c'), (g, to) => {
   $('close').disabled = closed || wall.length < 3;
   $('undo').disabled = !history.length;
   $('status').textContent = note || (!closed ? `Open: ${wall.length} corners. Close the loop to save.` : bad.length ? 'The wall crosses itself (red).'
-    : left.length ? `Outside the wall: ${left.slice(0, 3).map(l => l[0]).join(', ')}${left.length > 3 ? ` and ${left.length - 3} more` : ''}`
+    : left.length ? `${target < 0 ? 'Outside' : 'Shut inside'} the wall: ${left.slice(0, 3).map(l => l[0]).join(', ')}${left.length > 3 ? ` and ${left.length - 3} more` : ''}`
     : `Closed wall, ${wall.length} corners${dirty ? ' (not saved)' : ''}`);
   $('status').style.color = ok ? '#7df9a0' : '#ffb267';
 });
@@ -87,8 +100,8 @@ $('outline').onclick = () => { keep(); wall = outline.map(p => [...p]); closed =
 $('close').onclick = close;
 $('undo').onclick = undo;
 $('save').onclick = async () => {
-  const res = await fetch('/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...M, boundary: [wall] }) }).catch(() => null);
-  if (res?.ok) { M.boundary = [wall]; dirty = false; note = 'Saved. Reload the game to see the wall.'; }
+  const res = await fetch('/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: (store(), JSON.stringify(M)) }).catch(() => null);
+  if (res?.ok) { dirty = false; note = 'Saved. Reload the game to see the wall.'; }
   else note = 'Could not save: run python3 tools/editor_server.py';
   map.paint(); note = '';
 };
@@ -98,6 +111,13 @@ addEventListener('keydown', e => {
 });
 addEventListener('beforeunload', e => dirty && e.preventDefault());
 
+const which = $('which');
+[['Campus boundary', -1], ...M.enclosures.map((e, i) => [`Around ${e.n}`, i])].forEach(([n, i]) => which.add(new Option(n, i)));
+which.onchange = () => {
+  if (!closed && wall.length) { which.value = target; note = 'Close this wall before switching.'; map.paint(); note = ''; return; }
+  if (wall.length) store();
+  target = +which.value; load(); map.paint();
+};
 const canvas = $('c');
 const near = (sx, sy) => wall.findIndex(p => { const [x, y] = map.toScreen(p); return Math.hypot(x - sx, y - sy) < 10; });
 function edge(sx, sy) {

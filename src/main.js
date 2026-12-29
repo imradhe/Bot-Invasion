@@ -115,18 +115,18 @@ function use() {
 addEventListener('keydown', e => {
   if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault();
   if (e.code === 'Tab' || e.code === 'KeyI') e.preventDefault();
-  if (!$('bag').hidden) { if (['Tab', 'KeyI', 'KeyE', 'Escape'].includes(e.code)) toggleBag(false); return; }
+  if (!$('bag').hidden) { if (['Tab', 'KeyI', 'KeyF', 'Escape'].includes(e.code)) toggleBag(false); return; }
   if (e.code === 'KeyP' || e.code === 'Escape') return paused ? $('go').click() : show('Paused', '', 'Resume');
   if (paused || player.hp <= 0) return;
   if (e.code === 'Digit1') equip('baton');
   if (e.code === 'Digit2') equip('blaster');
   if (e.code === 'Digit3') equip('scatter');
   if (e.code === 'KeyI' || e.code === 'Tab') toggleBag(true);
-  if (e.code === 'KeyH') loot.eat();
+  if (e.code === 'KeyE' && !e.repeat) loot.eat();
   if (e.code === 'KeyC') { player.sneaking = !player.sneaking; say(player.sneaking ? 'Sneaking' : 'Standing'); }
   if (e.code === 'KeyG') loot.throwEmp({ x: player.x + Math.sin(view.yaw) * 8, y: player.y + Math.cos(view.yaw) * 8 });
   if (e.code === 'KeyR') combat.reload();
-  if (e.code === 'KeyE' && !e.repeat) use();
+  if (e.code === 'KeyF' && !e.repeat) use();
   if (e.code === 'KeyV') view.distance = view.distance < 7 ? 8 : view.distance < 10 ? 12 : 5;
   if (e.code === 'KeyM') say(toggleMute() ? 'Sound off' : 'Sound on');
   if (e.code === 'Space' && !e.repeat && !player.air) { player.lift = 4.6; player.air = true; player.h += 0.05; }
@@ -406,6 +406,7 @@ const loot = createLoot(scene, player, combat, rescue.shelter, stats, say);
 const missions = createMissions({ combat, rescue, loot, player, say });
 const hints = createHints(scene, { combat, loot, rescue, player });
 const clock = createDayNight(scene, campus);
+loot.clock = clock; // canteen menus change through the day
 const game = { player, clock, combat, rescue, loot, missions, stats };
 const saved = loadSave();
 if (saved) restore(saved, game);

@@ -6,7 +6,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PORT = 8765
 HOSTS = {f'127.0.0.1:{PORT}', f'localhost:{PORT}'}
 HEADER = '// Campus map from OpenStreetMap, (c) OpenStreetMap contributors, ODbL. Via github.com/jupist/iiith3d. Edited with editor.html.\n'
-KEYS = {'bounds', 'buildings', 'parts', 'roads', 'surf', 'park', 'kerbs', 'walls', 'pitches', 'water', 'trees', 'lamps', 'benches', 'cars', 'bikes', 'boundary', 'places'}
+KEYS = {'bounds', 'buildings', 'parts', 'roads', 'surf', 'park', 'kerbs', 'walls', 'pitches', 'water', 'trees', 'lamps', 'benches', 'cars', 'bikes', 'boundary', 'enclosures', 'places'}
 
 
 class Handler(SimpleHTTPRequestHandler):

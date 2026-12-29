@@ -4,10 +4,13 @@ import * as THREE from 'three';
 import { drape } from '../vendor/iiith3d/terrain.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildCampus } from './campus.js';
+import { closedBuildings, addShutters } from './closed.js';
+import { netCourt } from './court.js';
 
 const M = window.MAP;
 export const BOUNDS = [-640, 520, -560, 560]; // [west, east, south, north], as far as the reference lets you walk
 export let campus = null;
+let shut = () => false; // buildings nobody can enter
 
 export function segmentDistance(x, y, ax, ay, bx, by) {
   const dx = bx - ax, dy = by - ay;
@@ -39,13 +42,15 @@ export function addSolid(x, y, r) {
 
 /** The campus boundary drawn in editor.html. No shapes means everywhere. */
 const zone = M.boundary || [];
-const inZone = (x, y) => !zone.length || zone.some(r => inRings(x, y, [r]));
+const enclosed = (M.enclosures || []).map(e => e.p); // walled off: nobody gets in
+const inZone = (x, y) => (!zone.length || zone.some(r => inRings(x, y, [r]))) && !enclosed.some(r => inRings(x, y, [r]));
 /** Outside the map or the boundary, or in something the game put there, or in water. */
 export function outside(x, y, r) {
   const [X0, X1, Y0, Y1] = BOUNDS;
   if (x < X0 + r || x > X1 - r || y < Y0 + r || y > Y1 - r) return true;
   if (!inZone(x - r, y) || !inZone(x + r, y) || !inZone(x, y - r) || !inZone(x, y + r)) return true;
   for (const [px, py, pr] of around(x, y)) if (Math.hypot(x - px, y - py) < r + pr) return true;
+  if (shut(x - r, y) || shut(x + r, y) || shut(x, y - r) || shut(x, y + r)) return true;
   return campus.w.water.some(ring => inRings(x, y, [ring]));
 }
 /** Height of the floor above the ground: plinths, steps and storeys. */
@@ -118,9 +123,12 @@ export function label(text, color = '#163a5fdd', scale = 45) {
 
 export async function buildWorld(renderer, scene, camera, progress) {
   campus = await buildCampus(renderer, scene, camera, progress);
+  shut = closedBuildings(campus);
+  addShutters(scene, campus, floorAt);
+  netCourt(scene, campus);
   // the compound wall along the campus boundary (built in walls.html)
   const plaster = [], coping = [];
-  for (const ring of zone) for (const [a, c] of edges(ring)) {
+  for (const ring of [...zone, ...enclosed]) for (const [a, c] of edges(ring)) {
     const len = Math.hypot(c[0] - a[0], c[1] - a[1]), n = Math.ceil(len / 3), turn = Math.atan2(c[1] - a[1], c[0] - a[0]);
     for (let k = 0; k < n; k++) {
       const t = (k + 0.5) / n, mx = a[0] + (c[0] - a[0]) * t, my = a[1] + (c[1] - a[1]) * t;

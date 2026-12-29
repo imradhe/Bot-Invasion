@@ -116,7 +116,7 @@ export function createRescue(scene, player, combat, say) {
   function actionable() {
     for (const p of pets) {
       if (p.state === 'caged' && distance(player, p) < 3) return { pet: p, ...gate.check(p) };
-      if (p.state === 'down' && distance(player, p) < 2.5) return { pet: p, text: `E: comfort ${p.name}`, ready: true };
+      if (p.state === 'down' && distance(player, p) < 2.5) return { pet: p, text: `F: comfort ${p.name}`, ready: true };
     }
     return null;
   }

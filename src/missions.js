@@ -20,10 +20,10 @@ export function createMissions({ combat, rescue, loot, player, say }) {
       if (hack?.pet === pet) return { ready: false, text: `Hacking… ${Math.floor(hack.done / HACK_TIME * 100)}%  (stay close)` };
       if (pet.kind === 'cat' && !pet.unlocked && loot.bag.battery < BATTERIES)
         return { ready: false, text: `The lock needs ${BATTERIES} batteries (you have ${loot.bag.battery})` };
-      if (pet.kind === 'hamster' && !pet.unlocked) return { ready: true, text: 'E: start hacking the lock' };
-      return { ready: true, text: `E: free ${pet.name}` };
+      if (pet.kind === 'hamster' && !pet.unlocked) return { ready: true, text: 'F: start hacking the lock' };
+      return { ready: true, text: `F: free ${pet.name}` };
     },
-    /** Called on E. Returns true if the cage opens now. */
+    /** Called on F. Returns true if the cage opens now. */
     open(pet) {
       if (pet.kind === 'cat' && !pet.unlocked) { loot.bag.battery -= BATTERIES; loot.render(); }
       if (pet.kind === 'hamster' && !pet.unlocked) {

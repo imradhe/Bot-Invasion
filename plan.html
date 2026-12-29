@@ -35,7 +35,7 @@ import { createMap } from './src/map2d.js';
 const $ = id => document.getElementById(id), M = window.MAP;
 let groups = [], picked = null;
 const map = createMap($('c'), (g, to, view) => {
-  for (const ring of M.boundary) { g.beginPath(); ring.forEach((p, i) => g[i ? 'lineTo' : 'moveTo'](...to(p))); g.closePath(); g.strokeStyle = '#ffd23f'; g.lineWidth = 3; g.stroke(); }
+  for (const ring of [...M.boundary, ...(M.enclosures || []).map(e => e.p)]) { g.beginPath(); ring.forEach((p, i) => g[i ? 'lineTo' : 'moveTo'](...to(p))); g.closePath(); g.strokeStyle = '#ffd23f'; g.lineWidth = 3; g.stroke(); }
   for (const group of groups) for (const item of group.items) {
     const [x, y] = to([item.x, item.y]);
     g.beginPath(); g.arc(x, y, view.k > 2 ? 8 : 4, 0, 7); g.fillStyle = group.color; g.fill(); g.strokeStyle = '#000'; g.lineWidth = 1; g.stroke();
@@ -60,7 +60,7 @@ function build(game) {
     group('Bot camps and caged pets', 'C', '#ff3b30', combat.camps.map((c, i) => ({ ...c, what: `Zone ${i + 1}: ${c.name}. Pet: ${c.pet}. Bots: ${count(c.bots)}` })), 'Camps open in order. The boss appears at the zone 3 camp after all four pets are home.'),
     group('Road patrols', 'P', '#ff8c42', road.map((p, i) => ({ ...p, what: count(PAIRS[i % 4]) })), 'Two bots each; they return 90 s after being destroyed if you are over 70 m away.'),
     group('Room guards', 'G', '#c77dff', guard.map(p => ({ ...p, what: count(p.kinds) })), 'Inside academic blocks, ground floor.'),
-    group('Canteens (buy food)', 'F', '#ff5fa2', loot.canteens.map(c => ({ ...c, what: c.name })), P.menu.map(m => `${m.name} ₹${m.price}`).join(' · ')),
+    group('Canteens (buy food)', 'F', '#ff5fa2', loot.canteens.map(c => ({ ...c, what: c.name })), 'Each canteen has its own menu. Chaat Canteen: tiffins 07:00–11:30, chaat until 19:00.'),
     group('Labs', 'L', '#4cc9ff', loot.labs.map(c => ({ ...c, what: c.name })), '1–4 scrap, 1–2 circuits, 0–2 batteries; 20% empty; 40% chance of an alarm. Refills after 200 s.'),
     group('Room bags', 'B', '#57e06b', loot.bags.map(c => ({ ...c, what: 'Forgotten bag' })), 'Scrap, maybe battery, circuit or money; 30% empty. Refills after 200 s.'),
     group('Dustbins', 'D', '#b8c2cc', loot.bins.map(c => ({ ...c, what: 'Dustbin' })), '45% nothing; otherwise 1–3 scrap, rarely more. Refills after 240 s.'),

@@ -237,7 +237,6 @@ function gamePanel() {
   const box = $('game'); box.replaceChildren();
   field(box, 'Game title', P.title, v => P.title = v);
   field(box, 'Opening text', P.intro, v => P.intro = v);
-  for (const item of P.menu) { field(box, `Canteen item`, item.name, v => item.name = v); field(box, `${item.name} price (₹)`, item.price, v => item.price = v); }
 }
 
 // ---------- names list ----------
