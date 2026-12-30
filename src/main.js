@@ -343,7 +343,7 @@ addEventListener('keydown', e => {
   if (code === 'KeyC') { player.sneaking = !player.sneaking; message(player.sneaking ? 'Sneaking' : 'Standing'); }
   if (code === 'KeyV') view.distance = view.distance < 7 ? 8 : view.distance < 10 ? 12 : 5;
   if (code === 'KeyM') { settings.effects = !settings.effects; setLevel(); panel.show(); message(settings.effects ? 'Sound on' : 'Sound off'); }
-  if (code === 'Space' && !e.repeat && !player.air && drop === null) { player.lift = 4.6; player.air = true; player.h += 0.05; }
+  if (code === 'Space' && !e.repeat && !player.air && drop === null) { player.guard = byStairs() ? player.h : null; player.lift = 4.6; player.air = true; player.h += 0.05; }
   if (code === 'KeyQ' && !e.repeat && player.roll <= 0 && player.stamina > 0.25) {
     player.roll = 0.35; player.stamina -= 0.25;
     player.rx = Math.sin(player.facing); player.ry = -Math.cos(player.facing);
@@ -412,7 +412,9 @@ function move(dx, dy) {
     // You cannot walk off a ledge (the side of a flight, the back of a landing), only jump off it: slide along it instead
     // on something built, hold your true height as the ground under it rises and falls
     const feet = !player.air && player.h > 0.05 ? Math.max(0, player.h + TH(player.x, -player.y) - TH(q.x, q.z)) : player.h;
-    const ledge = (x, y) => !player.air && feet - floorAt(x, y, feet, climb) > 0.7;
+    // on or beside a staircase a jump does not carry you over a drop either: there are slots along the walls to fall into
+    const ledge = (x, y) => !player.air ? feet - floorAt(x, y, feet, climb) > 0.7
+      : player.guard != null && player.guard - floorAt(x, y, player.h, 0.3) > 0.7;
     if (ledge(q.x, -q.z)) {
       if (!ledge(q.x, player.y)) q.z = -player.y;
       else if (!ledge(player.x, -q.z)) q.x = player.x;
@@ -422,6 +424,11 @@ function move(dx, dy) {
     if (!player.air) { const g = floorAt(player.x, player.y, feet, climb); if (Math.abs(g - feet) < climb + 0.05) player.h = g; }
   }
 }
+/** Are you on a flight of stairs, or right beside one? */
+const byStairs = () => campus.world.stairs.some(s => {
+  const x = player.x - s.o[0], z = -player.y - s.o[1], a = x * s.e[0] + z * s.e[1], b = x * s.f[0] + z * s.f[1];
+  return a > -1 && a < s.w + 1 && b > -1.5 && b < s.l + 1 && player.h > s.y - 0.3 && player.h < s.y + s.H + 0.3;
+});
 // jumping and falling
 function gravity(dt) {
   if (drop !== null) { // straight down to the ground, past any roof or upper floor
@@ -432,7 +439,7 @@ function gravity(dt) {
   const g = floorAt(player.x, player.y, player.h, 0.3);
   if (player.air || player.h > g + 0.04) {
     player.air = true; player.lift -= 13 * dt; player.h += player.lift * dt;
-    if (player.h <= g) { player.h = g; player.lift = 0; player.air = false; }
+    if (player.h <= g) { player.h = g; player.lift = 0; player.air = false; player.guard = null; }
   } else player.h = g;
 }
 
