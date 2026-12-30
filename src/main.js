@@ -1,11 +1,14 @@
 import * as THREE from 'three';
-import { BOUNDS, blocked, outside, floorAt, buildWorld, lineBlocked, label } from './world.js';
+import { BOUNDS, blocked, outside, floorAt, buildWorld, lineBlocked, label, addSolid } from './world.js';
 import { makeActor } from './character.js';
 import { createCombat, BATON, SIGHT } from './combat.js';
 import { createDayNight } from './daynight.js';
 import { sound, unlockAudio, setLevel } from './audio.js';
 import { settings, settingsPanel } from './settings.js';
 import { createCCTV } from './cctv.js';
+import { createDoors } from './doors.js';
+import { furnishOffice } from './rooms.js';
+import { createLocator } from './locator.js';
 import { nearestFree } from './nav.js';
 import { roadKey } from './access.js';
 import { createStory } from './story.js';
@@ -85,8 +88,10 @@ function openCCTV() {
   firing = aiming = false; Object.keys(keys).forEach(k => keys[k] = false);
   cctv.show(lock); document.exitPointerLock?.();
 }
-function show(title, text, button, bare) {
-  cctv.close(false);
+function show(title, text, button, bare, award) {
+  cctv.close(false); locator.stop();
+  $('menu').classList.toggle('award', !!award); document.body.classList.toggle('watching', !!award);
+  if (award) locator.award();
   panel.offer(!bare);
   paused = true; firing = aiming = false; Object.keys(keys).forEach(k => keys[k] = false);
   document.exitPointerLock?.();
@@ -96,14 +101,14 @@ const queue = []; // story cards still to be read
 let timeUp = false; // the first mission has run past 4 PM
 function showCards(cards) { // one already open: these wait their turn
   if (!$('menu').hidden) return queue.push(...cards);
-  queue.push(...cards.slice(1)); show(cards[0].title, cards[0].text, cards[0].button, cards[0].bare);
+  queue.push(...cards.slice(1)); show(cards[0].title, cards[0].text, cards[0].button, cards[0].bare, cards[0].award);
 }
 $('go').onclick = () => {
   unlockAudio();
   $('fresh').hidden = true;
   if (newGame) { newGame = false; return playPrologue(); }
   if ($('title').textContent === 'MISSION 1') story.begin();
-  if (queue.length) { const c = queue.shift(); $('go').blur(); return show(c.title, c.text, c.button, c.bare); }
+  if (queue.length) { const c = queue.shift(); $('go').blur(); return show(c.title, c.text, c.button, c.bare, c.award); }
   if (timeUp) {
     timeUp = false; story.retry(); clock.time = story.time / 24;
     Object.assign(player, START, { hp: 100, stamina: 1, roll: 0, safe: -3, h: floorAt(START.x, START.y), shown: floorAt(START.x, START.y) });
@@ -178,7 +183,11 @@ function openLocator() {
   if (!story.locator) return message('You do not have the locator yet');
   paused = true; firing = aiming = false; Object.keys(keys).forEach(k => keys[k] = false);
   locating = true; document.exitPointerLock?.();
-  $('menu').hidden = true; $('locator').hidden = false;
+  $('menu').hidden = true;
+  locator.take(showMap); // out of your pocket first
+}
+function showMap() {
+  $('locator').hidden = false;
   Object.assign(chart, { zoom: 1, x: (edge.x0 + edge.x1) / 2, y: (edge.y0 + edge.y1) / 2 });
   drawMap();
 }
@@ -208,6 +217,7 @@ function closeLocator() {
 addEventListener('keydown', e => {
   if ((e.code.startsWith('Arrow') || e.code === 'Space') && !e.target.matches?.('input')) e.preventDefault();
   if (cinema) return e.code === 'Escape' ? cinema.skip() : undefined;
+  if (locator.busy) return e.code === 'Escape' ? (locator.stop(), closeLocator()) : undefined;
   const step = ['Equal', 'NumpadAdd'].includes(e.code) ? 1.25 : ['Minus', 'NumpadSubtract'].includes(e.code) ? 0.8 : 0;
   if (locating) return step ? zoomMap(step) : e.code === 'Escape' || e.code === 'KeyL' ? closeLocator() : undefined;
   if (canteen.open && e.code === 'Escape') return canteen.close();
@@ -220,7 +230,7 @@ addEventListener('keydown', e => {
   if (e.code === 'KeyL') return openLocator();
   if (e.code === 'KeyF' && !e.repeat) {
     if (cctv.near()) return openCCTV();
-    story.interact(); if (paused) return;
+    if (story.prompt()) { story.interact(); if (paused) return; } else doors.use(player);
   }
   if (e.code === 'KeyC') { player.sneaking = !player.sneaking; message(player.sneaking ? 'Sneaking' : 'Standing'); }
   if (e.code === 'KeyV') view.distance = view.distance < 7 ? 8 : view.distance < 10 ? 12 : 5;
@@ -271,7 +281,7 @@ function move(dx, dy) {
   const n = Math.ceil(Math.hypot(dx, dy) / 0.15) || 1;
   for (let i = 0; i < n; i++) {
     const q = { x: player.x + dx / n, z: -(player.y + dy / n) };
-    campus.world.resolve(q, 0.3, player.h);
+    campus.world.person = true; campus.world.resolve(q, 0.3, player.h); campus.world.person = false; // closed doors stop you
     if (outside(q.x, -q.z, RADIUS)) return;
     // the amphitheatre stage is a knee-high step: walk straight up onto it
     const climb = Math.hypot(q.x + 111.8, -q.z - 290.7) < 17 ? 0.8 : 0.5;
@@ -496,7 +506,7 @@ function hud(now) {
   $('radar').hidden = !story.locator; // no map until you have the locator
   radar();
   story.marker($('way'), camera);
-  $('prompt').textContent = story.prompt() || (cctv.near() ? 'F · Watch the cameras' : '') || canteen.prompt();
+  $('prompt').textContent = story.prompt() || (cctv.near() ? 'F · Watch the cameras' : '') || canteen.prompt() || doors.prompt(player);
   $('health').style.width = `${player.hp}%`;
   $('health').style.background = player.hp > 60 ? '#53c653' : player.hp > 30 ? '#ffb020' : '#ff3b30';
   $('health-text').textContent = Math.ceil(player.hp);
@@ -513,7 +523,19 @@ function hud(now) {
 }
 
 const combat = createCombat(scene, player);
-const cctv = createCCTV({ scene, M, renderer, campus, TH, player, you: character.object, combat });
+const locator = createLocator(renderer);
+furnishOffice({ scene, campus, addSolid });
+const doors = createDoors(scene, campus);
+const cctv = createCCTV({ scene, M, renderer, campus, TH, player, you: character.object, combat,
+  // the campus map on the control room's wall
+  survey(g, w, h) {
+    const sw = edge.x1 - edge.x0, sh = edge.y1 - edge.y0, k = Math.min(w / sw, h / sh), ox = (w - sw * k) / 2, oy = (h - sh * k) / 2;
+    g.fillStyle = '#07101c'; g.fillRect(0, 0, w, h);
+    g.drawImage(map, (edge.x0 - X0) * FINE, (Y1 - edge.y1) * FINE, sw * FINE, sh * FINE, ox, oy, sw * k, sh * k);
+    g.fillStyle = '#07101c88'; g.fillRect(0, 0, w, h);
+    for (const b of combat.bots) if (b.state !== 'dead') { g.fillStyle = b.K.tint; g.beginPath(); g.arc(ox + (b.x - edge.x0) * k, oy + (edge.y1 - b.y) * k, b.kind === 'red' ? 5 : 3.5, 0, 7); g.fill(); }
+    g.fillStyle = '#53e0ff'; g.font = '700 22px system-ui'; g.fillText('CAMPUS · LIVE', 14, 28);
+  } });
 const story = createStory({ scene, player, M, TH, message, showCards,
   hunted: () => combat.bots.some(b => ['alert', 'chase', 'windup'].includes(b.state)) });
 combat.onDeath = story.drop;
@@ -523,8 +545,12 @@ const canteen = createCanteen({ canteens, player, story, message, clock: { get t
   pause: () => { paused = true; firing = aiming = false; Object.keys(keys).forEach(k => keys[k] = false); document.exitPointerLock?.(); },
   resume: () => { paused = false; lock(); } });
 for (const c of canteens) {
-  const sign = label(c.n, '#8c2f23dd', 110), post = new THREE.Group();
-  sign.position.y = 4.4; post.add(sign); post.position.set(c.x, 0, -c.y); scene.add(post);
+  const sign = label(c.n, '#8c2f23dd', c.in ? 280 : 110), post = new THREE.Group();
+  sign.position.y = c.in ? 2.3 : 4.4; post.add(sign); post.position.set(c.x, 0, -c.y); post.userData.level = c.h; scene.add(post);
+  if (c.in) { // an indoor cafe has no building of its own, so it gets a counter
+    const part = (w, h, d, color, y) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshStandardMaterial({ color, roughness: 0.7 })); m.position.y = y; post.add(m); };
+    part(1.5, 0.95, 0.55, '#6b4a2f', 0.48); part(1.6, 0.06, 0.65, '#d9cbb0', 0.98); part(0.25, 0.1, 0.18, '#c98a3d', 1.06);
+  }
 }
 const clock = createDayNight(scene, campus);
 // begin somewhere no patrol can see: the usual start, or the nearest open spot well away from every beat
@@ -563,10 +589,10 @@ let last = performance.now();
 if (!PLANNING) renderer.setAnimationLoop(now => {
   if (document.hidden || now - last < FRAME - 2) return;
   if (cinema) { cinema.update(Math.min(0.05, (now - last) / 1000)); last = now; return; }
-  if (!paused) idle = 0; else if (++idle > 30) { last = now; return; }
+  if (!paused || locator.busy || locator.awarding) idle = 0; else if (++idle > 30) { last = now; return; }
   const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000)); last = now;
   if (!paused) {
-    update(dt); clock.update(dt, player);
+    update(dt); clock.update(dt, player); doors.update(dt, combat.bots);
     if (player.hp > 0 && drop === null && !story.reading && story.tick(clock.time * 24)) {
       timeUp = true; show('TIME’S UP', 'It is 4 PM, and you still do not have the locator.', 'Try again', true);
     }
@@ -574,7 +600,8 @@ if (!PLANNING) renderer.setAnimationLoop(now => {
   follow(dt);
   story.film(paused ? 0 : dt, camera, character.object);
   hud(now);
-  render(dt);
+  if (!locator.awarding) render(dt); // the achievement has the screen to itself
+  locator.draw(dt);
 });
 // handle for checking the game from the browser console
 window.game = { get cinema() { return cinema; }, player, clock, combat, story, view, camera, locate: (x, y) => { walker.p.set(x, floorAt(x, y), -y); return where().n; } };

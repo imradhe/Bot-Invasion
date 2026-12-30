@@ -23,7 +23,7 @@ export function createMap(canvas, draw) {
   }
   function resize() { canvas.width = canvas.clientWidth; canvas.height = canvas.clientHeight; paint(); }
   function zoom(sx, sy, factor) {
-    const before = toMap(sx, sy); view.k = Math.max(0.3, Math.min(12, view.k * factor));
+    const before = toMap(sx, sy); view.k = Math.max(0.3, Math.min(40, view.k * factor));
     const after = toMap(sx, sy); view.x += before[0] - after[0]; view.y += before[1] - after[1]; paint();
   }
   const pan = (dx, dy) => { view.x -= dx / view.k; view.y += dy / view.k; paint(); };

@@ -18,7 +18,7 @@ Then open <http://localhost:8000>.
 
 ## Controls
 
-Mouse looks around, WASD / arrows move, Shift sprints, Space jumps, C crouches, Q dodges, F uses, left click swings, right click aims, L opens the locator, V changes camera distance, Esc pauses, M mutes.
+Mouse looks around, WASD / arrows move, Shift sprints, Space jumps, C crouches, Q dodges, F uses and opens or closes doors, left click swings, right click aims, L opens the locator, V changes camera distance, Esc pauses, M mutes.
 
 ## Art
 

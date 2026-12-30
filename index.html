@@ -80,17 +80,25 @@
   #cctv main{grid-area:main;display:grid;grid-template-columns:1fr 1fr;align-content:center;gap:10px;padding:12px;min-height:0}
   #cctv.solo main{grid-template-columns:1fr}
   #cctv .feed{position:relative;aspect-ratio:16/9;width:100%;max-height:calc(50vh - 46px);max-width:calc((50vh - 46px)*16/9);justify-self:center;outline:2px solid #ffffff33;cursor:pointer}
-  #cctv.solo .feed{max-height:calc(100vh - 84px);max-width:calc((100vh - 84px)*16/9)}
+  #cctv.solo .feed{max-height:calc(100vh - 110px);max-width:calc((100vh - 110px)*16/9)}
   #cctv .feed span{position:absolute;left:8px;top:8px;background:#000b;padding:3px 9px;border-radius:4px;font:600 12px system-ui}
   #cctv .feed span::before{content:'● ';color:#ff4a3d}
   #cctv footer{grid-area:footer;display:flex;align-items:center;justify-content:center;gap:18px;padding:8px;background:#0b0e13;font-size:12px}
   #cctv footer em{opacity:.7;font-style:normal}
   #cctv footer button{font-size:13px;padding:6px 16px}
+  #cctv footer{flex-wrap:wrap}
+  #cctv-pad{display:none;gap:4px}
+  #cctv.solo #cctv-pad{display:flex}
+  #cctv-pad button{padding:6px 11px;background:#2b3444;color:#fff}
   #locator{position:fixed;inset:0;z-index:3;display:grid;place-content:center;justify-items:center;gap:10px;background:#000d;font-weight:700}
   #locator[hidden]{display:none}
   #locator-map{border:2px solid #ffd23f;border-radius:8px;cursor:grab;touch-action:none}
   #locator-map:active{cursor:grabbing}
   #menu p{max-width:520px}
+  #menu.award{background:none;place-content:end center;padding-bottom:5vh}
+  #menu.award::before{content:'★ ACHIEVEMENT UNLOCKED';color:#ffd23f;font-weight:800;letter-spacing:.22em;font-size:14px}
+  #menu.award h1{margin:6px 0 0}
+  #menu.award p{white-space:pre-line;margin:10px 0 18px}
   #controls{display:flex;flex-wrap:wrap;justify-content:center;gap:12px;margin:4px 0 18px;text-align:left;font-size:14px}
   #controls[hidden]{display:none}
   #controls section{background:#ffffff14;border-radius:10px;padding:10px 16px}
@@ -139,7 +147,8 @@
 <div id="cctv" hidden>
   <aside><h2>CCTV · B2-101</h2><div id="cctv-list"></div></aside>
   <main><div class="feed"><span></span></div><div class="feed"><span></span></div><div class="feed"><span></span></div><div class="feed"><span></span></div></main>
-  <footer><b id="cctv-page"></b><em>Click a feed to enlarge · ← → to switch · G for four · Esc or F to leave</em><button id="cctv-leave">Leave</button></footer>
+  <footer><b id="cctv-page"></b><em>Click a feed to enlarge · ← → switch · WASD turn · Q E zoom · G four · Esc leave</em>
+    <div id="cctv-pad"><button data-ptz="1,0,0" title="Pan left">◀</button><button data-ptz="0,1,0" title="Tilt up">▲</button><button data-ptz="0,-1,0" title="Tilt down">▼</button><button data-ptz="-1,0,0" title="Pan right">▶</button><button data-ptz="0,0,1" title="Zoom in">＋</button><button data-ptz="0,0,-1" title="Zoom out">－</button><button data-ptz="0,0,0" title="Reset">⟲</button></div><button id="cctv-leave">Leave</button></footer>
 </div>
 <div id="locator" hidden><div>LOCATOR · scroll or + − to zoom, drag to move · L or Esc to close</div><canvas id="locator-map"></canvas></div>
 <div id="shop" hidden><h2></h2><p></p><ol></ol><button class="leave">Leave (E)</button></div>
@@ -149,7 +158,7 @@
   <h1 id="title"></h1><p id="text"></p>
   <div id="controls">
     <section><h3>Move</h3><dl><dt><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></dt><dd>Walk</dd><dt><kbd>Shift</kbd></dt><dd>Sprint</dd><dt><kbd>Space</kbd></dt><dd>Jump</dd><dt><kbd>C</kbd></dt><dd>Crouch and sneak</dd><dt><kbd>Q</kbd></dt><dd>Dodge</dd></dl></section>
-    <section><h3>Act</h3><dl><dt><kbd>Mouse</kbd></dt><dd>Look around</dd><dt><kbd>Left click</kbd></dt><dd>Attack</dd><dt><kbd>Right click</kbd></dt><dd>Aim</dd><dt><kbd>F</kbd></dt><dd>Use or pick up</dd><dt><kbd>E</kbd></dt><dd>Eat at a canteen</dd><dt><kbd>L</kbd></dt><dd>Locator, once found</dd><dt><kbd>Scroll</kbd></dt><dd>Zoom the locator</dd></dl></section>
+    <section><h3>Act</h3><dl><dt><kbd>Mouse</kbd></dt><dd>Look around</dd><dt><kbd>Left click</kbd></dt><dd>Attack</dd><dt><kbd>Right click</kbd></dt><dd>Aim</dd><dt><kbd>F</kbd></dt><dd>Use, pick up, open doors</dd><dt><kbd>E</kbd></dt><dd>Eat at a canteen</dd><dt><kbd>L</kbd></dt><dd>Locator, once found</dd><dt><kbd>Scroll</kbd></dt><dd>Zoom the locator</dd></dl></section>
     <section><h3>Game</h3><dl><dt><kbd>Esc</kbd></dt><dd>Pause</dd><dt><kbd>V</kbd></dt><dd>Camera distance</dd><dt><kbd>M</kbd></dt><dd>Sound on or off</dd></dl></section>
   </div>
   <div id="settings" hidden>

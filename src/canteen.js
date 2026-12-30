@@ -8,7 +8,8 @@ const REACH = 7; // metres from a canteen at which you can order
 export function createCanteen({ canteens, player, story, message, clock, pause, resume }) {
   const panel = document.getElementById('shop');
   let at = null;
-  const near = () => canteens.find(c => Math.hypot(c.x - player.x, c.y - player.y) < REACH && player.h < 2);
+  const near = () => canteens.find(c => Math.hypot(c.x - player.x, c.y - player.y) < (c.reach || REACH) && Math.abs(player.h - (c.h || 0)) < 1.8);
+  const gone = item => at.once && story.sold(`${at.n}: ${item.name}`); // a one-time counter has one of each
   // what is on the counter at this hour
   const menu = c => c.menu || c.hours?.find(h => clock.time * 24 >= h.from && clock.time * 24 < h.to)?.menu || [];
   function draw() {
@@ -17,8 +18,8 @@ export function createCanteen({ canteens, player, story, message, clock, pause, 
     panel.querySelector('p').textContent = `₹${story.money} on your ID cards · health ${Math.ceil(player.hp)}`;
     panel.querySelector('ol').replaceChildren(...items.map((item, i) => {
       const row = document.createElement('li'), button = document.createElement('button');
-      button.textContent = `${i + 1}. ${item.name} · ₹${item.price} · +${HEALS[item.kind]} health`;
-      button.disabled = story.money < item.price || player.hp >= 100;
+      button.textContent = `${i + 1}. ${item.name} · ` + (gone(item) ? 'sold out' : `₹${item.price} · +${HEALS[item.kind]} health`);
+      button.disabled = gone(item) || story.money < item.price || player.hp >= 100;
       button.onclick = () => buy(i);
       row.append(button);
       return row;
@@ -28,10 +29,13 @@ export function createCanteen({ canteens, player, story, message, clock, pause, 
   function buy(i) {
     const item = at && menu(at)[i];
     if (!item) return;
+    if (gone(item)) return message('There is none left');
     if (player.hp >= 100) return message('You are not hungry');
     if (!story.spend(item.price)) return message('Not enough money on your ID cards');
     player.hp = Math.min(100, player.hp + HEALS[item.kind]);
-    sound('step'); message(`${item.name}: health ${Math.ceil(player.hp)}`); draw();
+    sound('step'); message(`${item.name}: health ${Math.ceil(player.hp)}`);
+    story.ate(at.once ? `${at.n}: ${item.name}` : null);
+    if (at) draw(); // now showing it as sold
   }
   function close() { if (!at) return; at = null; panel.hidden = true; resume(); }
   panel.querySelector('.leave').onclick = close;

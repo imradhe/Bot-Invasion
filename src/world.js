@@ -75,7 +75,7 @@ function* segmentsNear(x0, y0, x1, y1, height = 1.4) {
   const h = campus.world.h;
   for (let i = Math.floor(Math.min(x0, x1) / C); i <= Math.floor(Math.max(x0, x1) / C); i++)
     for (let j = Math.floor(Math.min(-y0, -y1) / C); j <= Math.floor(Math.max(-y0, -y1) / C); j++)
-      for (const s of h.get(campus.world.key(i, j)) || []) if (!s.p && s.y1 > height && s.y0 < height) yield s; // walls only, not thin posts
+      for (const s of h.get(campus.world.key(i, j)) || []) if (!s.p && s.y1 > height && s.y0 < height && !(s.door && !s.door.shut)) yield s; // walls only, not thin posts
 }
 const side = (ax, ay, bx, by, x, y) => Math.sign((bx - ax) * (y - ay) - (by - ay) * (x - ax));
 /** Is there a wall between a and b at this height above the ground (eye height by default)? */

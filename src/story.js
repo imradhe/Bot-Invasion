@@ -5,6 +5,7 @@ import { floorAt } from './world.js';
 import { nearestFree, barred } from './nav.js';
 import { sound } from './audio.js';
 import { createRegister } from './register.js';
+import { locatorModel } from './locator.js';
 
 const SAVE = 'rescue.story.v1';
 // each step: go to item `item`; with `act`, press F there, otherwise just arrive within `reach` metres.
@@ -15,11 +16,13 @@ const STEPS = [
   { mission: 1, item: 3, act: 'Read the register', blip: true,
     card: ['BLUE LOCUS ROBOTICS', 'Second floor, right here in CIE.'] },
   { mission: 1, item: 4, act: 'Take the locator', blip: true,
-    card: ['THE LOCATOR', 'Every bot, live, and the places that matter.\n\nIt shows the CCTV room: B2-101.'] },
-  { mission: 2, item: 5, reach: 4,
+    card: ['The Locator', 'Built by Blue Locus Robotics. Every bot, live, and the places that matter.\n\nPress L to take it out. It shows the CCTV room: B2-101.', true] },
+  // you have run all day on nothing: finished by eating, wherever you do it
+  { mission: 2, item: 70, eat: true },
+  { mission: 3, item: 5, reach: 4,
     card: ['END OF STAGE 1', 'You are at the CCTV room. Press F at the desk to watch the cameras. The rest comes in the next stage.'] },
 ];
-const MISSIONS = { 1: 'Find Blue Locus Robotics in CIE', 2: 'Turn off the cameras' };
+const MISSIONS = { 1: 'Find Blue Locus Robotics in CIE', 2: 'Get something to eat', 3: 'Turn off the cameras' };
 // hints come up one at a time, each only once
 const HINTS = {
   move: 'Move with W A S D. Look around with the mouse.',
@@ -32,7 +35,8 @@ const HINTS = {
   hurt: 'Your health will not come back on its own. Eat at a canteen: walk up and press E. ID cards pay.',
   locator: 'Press L to open the locator.',
 };
-const START_ITEM = 1, REGISTER = 3, LOCATOR_STEP = 3;
+const START_ITEM = 1, REGISTER = 3, LOCATOR_STEP = 3, HUNGRY = 30;
+const HUNGER = ['YOUR HEALTH IS LOW', 'You need to eat something to regain health.\n\nFind a place to eat nearby with the ID cards you found.\n\nVindhya Canteen is heavily guarded. CIE Cafe is easier to clear and reach.'];
 const OPENS = 14, DEADLINE = 16; // the story starts at 2 PM, and the first mission has to be done by 4
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 
@@ -44,9 +48,9 @@ export function createStory({ scene, player, M, TH, message, showCards, hunted }
     return [o.id, { x, y, h, label: o.label }];
   }));
   const start = items.get(START_ITEM) || { ...M.places.start, h: 0 };
-  const fresh = () => ({ step: 0, x: start.x, y: start.y, h: 0, cards: 0, money: 0, parts: {}, seen: [], unread: [], hinted: [], time: OPENS, hp: 100 });
+  const fresh = () => ({ step: 0, x: start.x, y: start.y, h: 0, cards: 0, money: 0, parts: {}, sold: [], seen: [], unread: [], hinted: [], time: OPENS, hp: 100 });
   // a checkpoint is everything you had at that moment, and being knocked out (or reloading) takes you back to it
-  const KEPT = ['x', 'y', 'h', 'hp', 'time', 'cards', 'money', 'parts'];
+  const KEPT = ['x', 'y', 'h', 'hp', 'time', 'cards', 'money', 'parts', 'sold'];
   const snapshot = from => JSON.parse(JSON.stringify(Object.fromEntries(KEPT.map(k => [k, from[k]]))));
   let state = fresh(), saved = false;
   function rewind() {
@@ -73,7 +77,12 @@ export function createStory({ scene, player, M, TH, message, showCards, hunted }
       return [blade, grip];
     },
     3: () => [box(1, 0.9, 1, '#6b4a2f', 0, 0.45), register.book],
-    4: () => [box(0.7, 0.75, 0.5, '#4a525c', 0, 0.38), box(0.18, 0.06, 0.28, '#1c2430', 0, 0.8), box(0.12, 0.01, 0.16, '#53e0ff', 0, 0.84)],
+    // the locator on its charging dock, on the office workbench
+    4: () => {
+      const device = locatorModel(); device.light(true, 1);
+      device.group.rotation.x = -1.15; device.group.position.set(0, 1.0, 0); device.group.scale.setScalar(0.9);
+      return [box(0.3, 0.07, 0.22, '#2b3440', 0, 0.89, -0.03), device.group];
+    },
   };
   const register = createRegister(M);
   const props = new Map();
@@ -117,17 +126,21 @@ export function createStory({ scene, player, M, TH, message, showCards, hunted }
     beacon.visible = !!at && state.step > LOCATOR_STEP; // only the locator points at things
     if (at) { beacon.position.set(at.x, 1.3, -at.y); beacon.userData.level = at.h; delete beacon.userData.floor; }
     const bat = props.get(2); if (bat) bat.visible = state.step === 0;
+    const gadget = props.get(4); if (gadget) gadget.visible = state.step <= LOCATOR_STEP;
     halo.visible = !!(at && s.act && props.has(s.item));
     if (halo.visible) { halo.position.set(at.x, 0, -at.y); halo.userData.level = at.h; delete halo.userData.floor; }
   }
   function advance() {
     const s = step(), at = goal();
     state.step++;
+    const hungry = state.step === LOCATOR_STEP + 1;
+    if (hungry) player.hp = Math.min(player.hp, HUNGRY);
     // what you come back to if you are knocked out
     Object.assign(state, { x: player.x, y: player.y, h: player.h, hp: Math.max(1, Math.ceil(player.hp)) });
     state.kept = snapshot(state);
     save(); refresh(); sound('alert');
-    if (s.card) showCards([{ title: s.card[0], text: s.card[1], button: 'Continue', bare: true }]);
+    const cards = [s.card, hungry && HUNGER].filter(Boolean);
+    if (cards.length) showCards(cards.map(([title, text, award]) => ({ title, text, button: 'Continue', bare: true, award })));
     else if (step().mission !== s.mission) message(`Mission ${step().mission}: ${MISSIONS[step().mission]}`);
     if (state.step === 1) hint('bat', 'cie', 'bots');
     if (state.step === LOCATOR_STEP + 1) hint('locator');
@@ -222,6 +235,13 @@ export function createStory({ scene, player, M, TH, message, showCards, hunted }
     /** While the book is open the camera looks down at it, and you are out of the way. */
     film(dt, camera, you) { if (register.film(dt, camera)) you.visible = false; },
     get money() { return state.money; },
+    /** What a one-time counter has already handed over. */
+    sold: key => state.sold.includes(key),
+    /** You have eaten: from a one-time counter `key` says what. That finishes the meal mission. */
+    ate(key) {
+      if (key) state.sold.push(key);
+      if (step()?.eat) advance(); else save();
+    },
     /** The hour on the campus clock, as it was last saved. */
     get time() { return state.time; },
     /** Keep the time, warn as 4 PM comes near, and say true once the first mission has run out of it. */
@@ -244,8 +264,8 @@ export function createStory({ scene, player, M, TH, message, showCards, hunted }
     },
     /** Out of time: the first mission again from 2 PM, with nothing, as it began. */
     retry() {
-      const { step, x, y, h, hp, time, cards, money, parts } = fresh();
-      Object.assign(state, { step, x, y, h, hp, time, cards, money, parts, unread: [], seen: [] });
+      const { step, x, y, h, hp, time, cards, money, parts, sold } = fresh();
+      Object.assign(state, { step, x, y, h, hp, time, cards, money, parts, sold, unread: [], seen: [] });
       state.kept = snapshot(state);
       for (const c of loot.splice(0)) scene.remove(c.m);
       document.getElementById('clock').classList.remove('short');

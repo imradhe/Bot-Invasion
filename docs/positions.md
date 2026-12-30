@@ -10,9 +10,10 @@ Starred on the floor maps. Press **K** to see and edit them.
 
 | Room | Building | Floor | Mission |
 |---|---|---|---|
-| CIE Reception (C4) | Vindhya | First | 2 |
-| Locus Robotics office | Vindhya | Second | 2 |
-| IT Office B2-101 (CCTV and lasers) | Vindhya | First | 3, 6 |
+| CIE Front Desk (visitors' register) | Vindhya | First | 2 |
+| Blue Locus Robotics (CIE Lab 1) | Vindhya | Second | 2 |
+| CIE Cafe | Vindhya | Second | 2 |
+| CCTV Control Room (B2-101) | Vindhya | First | 3, 6 |
 | 3D Printing Lab | Vindhya | First | 4, 12 |
 | Mocap Lab | Himalaya | First | 7 |
 | LTRC (server room key) | Himalaya | Second | 9 |
@@ -35,9 +36,9 @@ Starred on the floor maps. Press **K** to see and edit them.
 | No. | What | Where | x, y |
 |---|---|---|---|
 | 2 | Cricket bat | Outdoors, on the road in front of Bakul Mess | -98, 293 |
-| 3 | Reception register | Vindhya, first floor, by C4 Front Desk | 120, 55 |
-| 4 | Blue Locus Robotics office: locator | Vindhya, second floor | 118, 50 |
-| 5 | CCTV control: cameras off | Vindhya, first floor, by IT Staff Workstations [B2-101] | 121, -26 |
+| 3 | CIE Front Desk: visitors' register | Vindhya, first floor, by C4 Front Desk | 120, 55 |
+| 4 | Blue Locus Robotics office: the Locator | Vindhya, second floor, CIE Lab 1 | 102, 69 |
+| 5 | CCTV Control Room: cameras | Vindhya, first floor, by IT Staff Workstations [B2-101] | 121, -26 |
 | 6 | Laser shield switch | Vindhya, first floor, by IT Staff Common Work Area [B2-101/A] | 126, -22 |
 | 7 | 3D printer | Vindhya, first floor, by 3D Printing Lab [B3-102] | 119, 5 |
 | 8 | Laser shield (red building door) | Himalaya, first floor, by D Block Entrance | -8, 29 |

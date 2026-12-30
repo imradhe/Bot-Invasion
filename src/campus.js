@@ -1,4 +1,5 @@
 // GENERATED from github.com/jupist/iiith3d src/main.js: builds the reference campus exactly as it does, without its walking UI.
+import { clearRooms, placeDoors } from './rooms.js';
 import * as THREE from 'three';
 import { makeMaterials, U, setAniso } from '../vendor/iiith3d/textures.js';
 import { SkySystem } from '../vendor/iiith3d/sky.js'; import { buildGround } from '../vendor/iiith3d/ground.js'; import { Forest } from '../vendor/iiith3d/trees.js';
@@ -18,7 +19,7 @@ export async function buildCampus(R, scene, cam, progress = () => {}) {
   const qn = Q[new URLSearchParams(location.search).get('q')] ? new URLSearchParams(location.search).get('q') : 'medium' /* 'high' runs laptops hot: add ?q=high to ask for it */, q = Q[qn];
   const breathe = (n, p, t) => { progress(p, t); return new Promise(r => setTimeout(r, 0)); };
   const get = n => fetch(`data/${n}.json`).then(r => { if (!r.ok) throw Error(`data/${n}.json returned ${r.status}`); return r.json(); });
-  const [w, fl] = await Promise.all([get('world'), get('floors'), loadTerrain()]); w.solid = [...(w.solid || []), ...hardAreas()];
+  const [w, fl] = await Promise.all([get('world'), get('floors'), loadTerrain()]); clearRooms(fl); placeDoors(fl, w.xf, window.MAP.places); w.solid = [...(w.solid || []), ...hardAreas()];
   await breathe('data', .08, 'Mixing plaster, brick and stone'); const mats = makeMaterials(); await breathe('mats', .3, 'Laying roads and lawns');
   const sky = new SkySystem(scene, R, q), world = new World2(), places = { rooms: [] }, inst = new Instancer(mats), plan = [], TT = { nilgiri: 'Nilgiri', vindhya: 'Vindhya', himalaya: 'Himalaya' };
   const wp = (id, u, v) => { const x = w.xf[id]; return [x.o[0] + u * x.r[0] + v * x.d[0], x.o[1] + u * x.r[1] + v * x.d[1]]; }, big = (id, f) => fl[id].floors[f].shape.reduce((a, s) => s[0].length > a.length ? s[0] : a, []).map(p => wp(id, ...p));

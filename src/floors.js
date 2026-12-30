@@ -14,7 +14,11 @@ export function floorPlans({ floors, world }, buildings) {
         h: data.base + f * data.H,
         rings: floor.slab.map(part => part.map(ring => ring.map(wp))),
         walls: floor.walls.map(part => part.map(ring => ring.map(wp))),
-        doors: floor.doors.map(([u, v, w, , way]) => [wp(way === 'v' ? [u, v - w / 2] : [u - w / 2, v]), wp(way === 'v' ? [u, v + w / 2] : [u + w / 2, v])]),
+        doors: [
+          ...floor.doors.map(([u, v, w, , way]) => [wp(way === 'v' ? [u, v - w / 2] : [u - w / 2, v]), wp(way === 'v' ? [u, v + w / 2] : [u + w / 2, v])])
+            .filter((_, i) => !(floor.open || []).includes(i)),
+          ...(floor.extra || []).map(([u, v, w, th]) => [-1, 1].map(e => wp([u + Math.cos(th) * e * w / 2, v + Math.sin(th) * e * w / 2]))),
+        ],
         stairs: (floor.up || []).map(([u0, v0, u1, v1]) => [[u0, v0], [u1, v0], [u1, v1], [u0, v1]].map(wp)),
         rooms: floor.rooms.filter(r => r[0]).map(r => ({ name: r[0], at: wp([r[2], r[3]]) })),
       }));
