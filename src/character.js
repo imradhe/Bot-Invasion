@@ -1,7 +1,7 @@
 // Animated people and robots from Kenney's Mini Characters, with weapons in their right hand.
 import * as THREE from 'three';
 import { inlayMaterial } from './logo.js';
-import { botSkins, skinnedBot } from './botbody.js';
+import { botSkins, skinnedBot, gunGeometry } from './botbody.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
 import { itemModel } from './items.js';
@@ -27,7 +27,8 @@ const bat = new THREE.Group();
 const TYRE = new THREE.MeshStandardMaterial({ color: '#15171b', roughness: 0.8 });
 const SPOKE = new THREE.MeshBasicMaterial({ color: '#53e0ff' });
 let shell = null; // the bots' body, made once: every skeleton has its joints in the same order
-const WEAPONS = { blaster: blaster.scene, scatter, baton: baton.scene, bat };
+const rail = new THREE.Group(); rail.add(new THREE.Mesh(gunGeometry(), botSkins('#2f7bff')));
+const WEAPONS = { blaster: blaster.scene, scatter, rail, baton: baton.scene, bat };
 
 /** kind: 'hero' | 'robot'. Legs and body follow play(), the weapon arm can follow arm(). */
 export function makeActor(kind, height, tint, silhouette = false) {
@@ -134,7 +135,7 @@ export function makeActor(kind, height, tint, silhouette = false) {
       if (!held) return;
       held.position.set(-0.24, 0, 0.01);
       if (weapon !== 'baton' && weapon !== 'bat') held.rotation.y = -Math.PI / 2;
-      held.scale.setScalar(weapon === 'scatter' ? 1.3 : weapon === 'blaster' ? 1 : 0.9);
+      held.scale.setScalar(weapon === 'scatter' ? 1.3 : weapon === 'blaster' || weapon === 'rail' ? 1 : 0.9);
       held.traverse(o => { if (o.isMesh) o.castShadow = true; });
       hand.add(held);
     },

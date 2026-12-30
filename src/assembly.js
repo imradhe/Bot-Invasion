@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { makeActor } from './character.js';
 import { botSkins, standingBot } from './botbody.js';
 import { MODELS } from './site.js';
+import { SHAFT, ARMOURY } from './plant.js';
 
 // lit from within as well, so that nothing is murky under the roof or at night
 const lit = (color, extra) => new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.28, roughness: 0.6, ...extra });
@@ -15,7 +16,7 @@ const BELT = 0.7; // height of the belt
 const PATH = [[5, -11], [5, 10], [-3, 10], [-3, 2.2]];
 const LEGS = PATH.slice(1).map((b, i) => ({ a: PATH[i], b, len: Math.hypot(b[0] - PATH[i][0], b[1] - PATH[i][1]) }));
 const LENGTH = LEGS.reduce((s, l) => s + l.len, 0);
-const STAGES = ['FRAME', 'TORSO', 'ARMS', 'HEAD + CHIP', 'PAINT', 'WHEELS + POWER'];
+const STAGES = ['FRAME', 'TORSO', 'ARMS + GUN', 'HEAD + CHIP', 'PAINT', 'WHEELS + POWER'];
 const FIRST = 3, GAP = (LENGTH - FIRST) / STAGES.length; // where the first station is, and from one to the next: one more step reaches the end
 const MOVE = 2, WORK = 3.2; // seconds the belt runs, and stands while the stations and the arm work
 const END = FIRST + GAP * STAGES.length;
@@ -98,14 +99,22 @@ export function createAssembly(group, stored, next) {
   // ---------- the bots on the line ----------
   const STAGE_PARTS = [['leg-left', 'leg-right'], ['torso'], ['arm-left', 'arm-right'], ['head']].map(j => standingBot(j));
   const primer = [BARE, DARK, DARK]; // before the paint and the power
+  const GUN = standingBot(['gun']);
   function body(kind) {
     const { tint, size } = MODELS[kind];
     const g = new THREE.Group(); group.add(g);
     const skins = botSkins(tint);
     const parts = STAGE_PARTS.map(geometry => { const m = new THREE.Mesh(geometry, primer); m.scale.setScalar(size / 0.845); g.add(m); return m; });
     const done = makeActor('robot', size, tint); group.add(done.object); done.pose('idle');
-    return { g, parts, skins, done, kind, grip: GRIP * size / 1.5 };
+    let gun = null;
+    if (kind === 'blue') { gun = new THREE.Mesh(GUN, skins); gun.scale.setScalar(size / 0.845); g.add(gun); done.hold('rail'); }
+    return { g, parts, gun, skins, done, kind, grip: GRIP * size / 1.5 };
   }
+
+  // a gun on its way down from the armoury: down the shaft, then across to the bot waiting for it
+  const delivery = new THREE.Group(); group.add(delivery);
+  const inFlight = add(GUN.clone().center(), botSkins(MODELS.blue.tint), 0, 0, 0, delivery); inFlight.scale.setScalar(MODELS.blue.size / 0.845);
+  add(new THREE.TorusGeometry(0.34, 0.025, 6, 28).rotateX(Math.PI / 2), glow('#53e0ff'), 0, 0, 0, delivery);
 
   // ---------- the arm that lifts finished bots off and stands them on the floor ----------
   box(1.1, 0.3, 1.1, DARK, BASE[0], 0.15, BASE[1]);
@@ -206,6 +215,7 @@ export function createAssembly(group, stored, next) {
       b.g.visible = seen && !powered; b.done.object.visible = seen && powered;
       if (!seen) continue;
       b.parts.forEach((p, n) => p.visible = stage > n);
+      if (b.gun) b.gun.visible = stage > 2;
       for (const p of b.parts) p.material = stage >= 5 ? b.skins : primer;
       b.g.position.set(x, y, z); b.g.rotation.y = turn;
       if (powered) {
@@ -221,6 +231,13 @@ export function createAssembly(group, stored, next) {
         if (m.visible) m.position.set((Math.random() - 0.5) * 0.9, BELT + 0.3 + Math.random() * 0.9, (Math.random() - 0.5) * 0.7);
       }
     });
+    const wanted = working && bots.some(b => b.state === 'line' && b.kind === 'blue' && Math.abs(b.s - stations[2].s) < 0.4), k = (t - MOVE) / (WORK / 2);
+    delivery.visible = wanted && k < 1;
+    if (delivery.visible) {
+      const down = Math.min(1, k / 0.7), over = Math.max(0, (k - 0.7) / 0.3), end = along(stations[2].s);
+      delivery.position.set(SHAFT.x + (end.x - SHAFT.x) * over, ARMOURY + 1 + (2.3 - ARMOURY - 1) * down - over * 0.9, SHAFT.z + (end.z - SHAFT.z) * over);
+      delivery.rotation.y = clock * 6;
+    }
     if (running) for (const r of rollers) r.rotation.x += run / 0.06;
   }
   update(0);

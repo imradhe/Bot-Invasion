@@ -60,6 +60,17 @@ function pieces() {
   }
   add('head', 'armor', box(0.024, 0.04, 0.22), 0, 0.72, -0.02); // crest
   add('head', 'glow', box(0.01, 0.008, 0.16), 0, 0.742, -0.02);
+  // the blue bots' rail carbine, on its own, pointing +z: twin rails round a lit core, three coils, a power cell
+  add('gun', 'frame', box(0.05, 0.075, 0.2), 0, 0, -0.01);
+  add('gun', 'armor', box(0.064, 0.028, 0.17), 0, 0.048, 0);
+  add('gun', 'armor', box(0.064, 0.05, 0.07), 0, 0.005, 0.045);
+  for (const s of [-1, 1]) { add('gun', 'armor', box(0.03, 0.012, 0.17), 0, s * 0.03, 0.17); add('gun', 'frame', box(0.012, 0.014, 0.15), 0, s * 0.043, 0.165); add('gun', 'glow', box(0.004, 0.012, 0.11), s * 0.034, 0.008, -0.01); }
+  add('gun', 'glow', tube(0.009, 0.009, 0.17, 8), 0, 0, 0.17, Math.PI / 2);
+  for (const z of [0.12, 0.165, 0.21]) add('gun', 'glow', hoop(0.024, 0.004), 0, 0, z);
+  add('gun', 'frame', hoop(0.03, 0.008), 0, 0, 0.255);
+  add('gun', 'frame', box(0.032, 0.07, 0.04), 0, -0.065, -0.035, 0.3); // grip
+  add('gun', 'frame', box(0.038, 0.03, 0.09), 0, 0.01, -0.15); add('gun', 'armor', box(0.044, 0.09, 0.025), 0, -0.008, -0.2); // stock
+  add('gun', 'glow', tube(0.018, 0.018, 0.06, 10), 0, -0.052, 0.04, Math.PI / 2); // cell
   return out;
 }
 
@@ -92,7 +103,7 @@ function weld(pick, change) {
 /** The body for a skeleton: every piece follows its own joint. */
 export function skinnedBot(skeleton) {
   const bone = name => Math.max(0, skeleton.bones.findIndex(b => b.name === name));
-  return weld(() => true, (joint, g) => {
+  return weld(joint => joint !== 'gun', (joint, g) => {
     const n = g.attributes.position.count, index = new Uint16Array(n * 4), weight = new Float32Array(n * 4);
     for (let i = 0; i < n; i++) { index[i * 4] = bone(joint); weight[i * 4] = 1; }
     g.setAttribute('skinIndex', new THREE.BufferAttribute(index, 4)); g.setAttribute('skinWeight', new THREE.BufferAttribute(weight, 4));
@@ -102,9 +113,13 @@ export function skinnedBot(skeleton) {
 
 /** Stood still with its arms down, for the belt and the store. `joints` limits it to those parts. */
 export function standingBot(joints) {
-  return weld(joint => !joints || joints.includes(joint), (joint, g) => {
+  return weld(joint => joints ? joints.includes(joint) : joint !== 'gun', (joint, g) => {
+    if (joint === 'gun') return g.translate(-0.223, 0.08, 0.06); // where the lowered right hand is
     const s = joint === 'arm-left' ? 1 : joint === 'arm-right' ? -1 : 0;
     if (s) g.translate(-s * 0.13, -0.29, 0).rotateZ(-s * 1.2).translate(s * 0.14, 0.29, 0);
     return g;
   });
 }
+
+/** The carbine by itself, to be put in a hand. */
+export const gunGeometry = () => weld(joint => joint === 'gun', (joint, g) => g);

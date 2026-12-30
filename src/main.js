@@ -746,7 +746,7 @@ function hud(now) {
   walker.p.set(player.x, player.h, -player.y); walker.yaw = player.facing + Math.PI;
   const here = where();
   inside = !!here.inside; placeName = here.n;
-  $('place').textContent = works.inside(player) ? `Bot Works · ${['First floor · Assembly line', 'Second floor · Fabrication', 'Third floor · Control room'][works.floor(player.h) - 1]}` : works.inStore(player) ? 'Bot Works · Warehouse' : here.inside && here.d ? `${here.n} · ${here.d}` : here.n;
+  $('place').textContent = works.inside(player) ? `Bot Works · ${['First floor · Assembly line', 'Second floor · Fabrication', 'Third floor · Armoury', 'Fourth floor · Control room'][works.floor(player.h) - 1]}` : works.inStore(player) ? 'Bot Works · Warehouse' : here.inside && here.d ? `${here.n} · ${here.d}` : here.n;
 }
 
 const combat = createCombat(scene, player);

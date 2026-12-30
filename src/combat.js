@@ -247,7 +247,7 @@ export function createCombat(scene, player) {
     const rush = route ? Math.max(MARCH, route.reduce((sum, p, i) => sum + distance(i ? route[i - 1] : from, p), 0) / MARCH_TIME) : MARCH;
     if (from) home = from;
     const actor = makeActor('robot', K.height, K.tint);
-    if (kind === 'blue') actor.hold('blaster');
+    if (kind === 'blue') actor.hold('rail');
     const ring = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color: '#ff3b30', transparent: true, opacity: 0.8 }));
     ring.visible = false;
     const bar = new THREE.Sprite(barBack), front = new THREE.Sprite(barFront);

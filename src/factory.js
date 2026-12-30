@@ -5,7 +5,7 @@ import { barred } from './nav.js';
 import { roadKey } from './access.js';
 import { SITE, GATE, STORE, MODELS, siteRing } from './site.js';
 import { createAssembly, belts } from './assembly.js';
-import { createPlant, FLOORS, ROOF, STAIR } from './plant.js';
+import { createPlant, FLOORS, ROOF, STAIR, ARMOURY, CAGE } from './plant.js';
 import { createWarehouse } from './warehouse.js';
 
 const FLOOR = 3.16; // the factory floor, just above the highest ground on the plot
@@ -128,6 +128,9 @@ export function createFactory({ scene, campus, TH }) {
       if (far < 180) plant.update(dt);
       line.update(dt); // watched or not: the warehouse is filled by what comes off it
       store.update(dt, stock);
+      // the armoury's lasers: to touch them, or be among them, is the end of you
+      const x = p.x - SITE.x, z = SITE.y - p.y;
+      if (Math.abs(p.h - ARMOURY - 0.6) < 2.6 && x > CAGE.x0 - 0.35 && x < CAGE.x1 + 0.35 && z > CAGE.z0 - 0.35 && z < CAGE.z1 + 0.35) { p.roll = 0; p.hit?.(1e4, { x: p.x, y: p.y, h: p.h }); }
     },
     /** Points to walk through from the warehouse to `to`. */
     route(to) {

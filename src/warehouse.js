@@ -55,8 +55,9 @@ export function createWarehouse({ scene, campus, TH }) {
   // each colour has its own docks: blue the middle row, red the middle of the back one, yellow the rest
   const row = r => spots.slice(r * 12, r * 12 + 12);
   const docks = { blue: row(1), red: row(2).slice(4, 8), yellow: [...row(0), ...row(2).slice(0, 4), ...row(2).slice(8)] };
-  const shape = standingBot(), ranks = {};
-  for (const k of KINDS) { const m = ranks[k] = new THREE.InstancedMesh(shape, botSkins(MODELS[k].tint), MODELS[k].cap); m.frustumCulled = false; group.add(m); }
+  const shape = standingBot(), armed = standingBot(['leg-left', 'leg-right', 'torso', 'arm-left', 'arm-right', 'head', 'gun']), ranks = {};
+  const shapeOf = k => k === 'blue' ? armed : shape;
+  for (const k of KINDS) { const m = ranks[k] = new THREE.InstancedMesh(shapeOf(k), botSkins(MODELS[k].tint), MODELS[k].cap); m.frustumCulled = false; group.add(m); }
   const one = new THREE.Matrix4(), size = new THREE.Vector3(), facing = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -Math.PI / 2);
   let shown = '';
   /** Stand this many of each in their docks. */
@@ -90,7 +91,7 @@ export function createWarehouse({ scene, campus, TH }) {
   let job = null;
   /** A bot has driven in at the door. */
   function receive(kind) {
-    const mesh = (spares[kind] ||= []).pop() || new THREE.Mesh(shape, ranks[kind].material);
+    const mesh = (spares[kind] ||= []).pop() || new THREE.Mesh(shapeOf(kind), ranks[kind].material);
     mesh.scale.setScalar(MODELS[kind].size / 0.845); mesh.rotation.y = Math.PI / 2; group.add(mesh);
     queue.push({ kind, mesh });
   }

@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { drawMark } from './logo.js';
+import { botSkins, gunGeometry } from './botbody.js';
 
 const lit = (color, extra) => new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.22, roughness: 0.45, metalness: 0.45, ...extra });
 const glow = color => new THREE.MeshBasicMaterial({ color, toneMapped: false });
@@ -19,7 +20,9 @@ function screen(width, height, px, draw) {
 }
 
 // how high each floor is above the first, where the roof is, and the stair well, all in the building's own metres
-export const FLOORS = [0, 7.45, 12.45], ROOF = 17.2, STAIR = { x0: -8.7, x1: -5.9, z0: -11.4, z1: -4 };
+export const FLOORS = [0, 7.45, 12.45, 17.45], ROOF = 22.2, STAIR = { x0: -8.7, x1: -5.9, z0: -11.4, z1: -4 };
+// the armoury is the third floor; its gun line stands inside a laser cage, and the shaft takes what it makes downstairs
+export const ARMOURY = FLOORS[2], CAGE = { x0: -3, x1: 8, z0: -6.5, z1: 8 }, SHAFT = { x: 6.6, z: 3.27 };
 
 export function createPlant(group, w, d) {
   const bins = new Map();
@@ -245,7 +248,7 @@ export function createPlant(group, w, d) {
   box(1.4, 0.12, d - 3, BLACK, X - 1.1, 3.6, 0); box(0.05, 0.06, d - 3, CYAN, X - 1.82, 3.6, 0); box(0.06, 0.06, d - 3, PALE, X - 1.8, 4.55, 0);
   for (let z = -Z + 2; z <= Z - 2; z += 1.6) box(0.05, 0.95, 0.05, STEEL, X - 1.8, 4.1, z);
 
-  const upstairs = [[], []]; // what you cannot walk through, on the second floor and the third
+  const upstairs = [[], [], []]; // what you cannot walk through, on each floor above the first
   const block = (floor, x, z, rx, rz) => upstairs[floor].push([x - rx, z - rz, x + rx, z + rz]);
   const heads = [];
   { // second floor: the printers that make the armour, and benches of parts
@@ -266,9 +269,41 @@ export function createPlant(group, w, d) {
       block(0, X - 1.2, z, 0.7, 1.75);
     }
   }
-  { // third floor: the control room
-    const y = FLOORS[2];
-    cyl(2.3, 2.5, 0.9, PANEL, 1, y + 0.45, 0, 0, 0, 0, 32); ring(2.25, 0.06, CYAN, 1, y + 0.93, 0); block(0 + 1, 1, 0, 2.4, 2.4);
+  // the shaft from the armoury to the line
+  put(new THREE.CylinderGeometry(0.45, 0.45, ARMOURY + 0.4, 20, 1, true), GLASS, SHAFT.x, (ARMOURY + 1.6) / 2 + 0.6, SHAFT.z);
+  for (let y = 2; y < ARMOURY + 2; y += 1.6) ring(0.47, 0.03, CYAN, SHAFT.x, y, SHAFT.z);
+  cyl(0.55, 0.55, 0.4, PANEL, SHAFT.x, ARMOURY + 2.3, SHAFT.z);
+  solid(SHAFT.x, SHAFT.z, 0.45, 0.45); block(0, SHAFT.x, SHAFT.z, 0.45, 0.45);
+  const guns = [];
+  { // third floor: the armoury, where the guns are made
+    const y = ARMOURY, START = -5, BEND = SHAFT.z, TURN = 3, carbine = gunGeometry(), skins = botSkins('#2f7bff');
+    box(0.9, 0.9, BEND - START, BLACK, TURN, y + 0.45, (START + BEND) / 2); box(SHAFT.x - TURN, 0.9, 0.9, BLACK, (TURN + SHAFT.x) / 2, y + 0.45, BEND);
+    for (const s of [-0.47, 0.47]) box(0.04, 0.05, BEND - START, CYAN, TURN + s, y + 0.86, (START + BEND) / 2);
+    box(1.6, 1.8, 1.4, PANEL, TURN, y + 0.9, START - 0.3); box(1.2, 0.5, 0.05, CYAN, TURN, y + 1.2, START + 0.42); // the fabricator they come out of
+    for (const z of [-3, -0.8, 1.4]) { // workers over the belt
+      cyl(0.18, 0.26, 1.5, PALE, TURN - 1.1, y + 0.75, z); box(1.1, 0.12, 0.12, PALE, TURN - 0.6, y + 1.65, z); box(0.08, 0.35, 0.08, STEEL, TURN - 0.05, y + 1.45, z); put(new THREE.SphereGeometry(0.07, 8, 6), AMBER, TURN - 0.05, y + 1.25, z);
+    }
+    for (let z = -5; z <= 6; z += 2.2) { // finished ones on a rack
+      box(0.2, 1.8, 1.6, BLACK, -1.6, y + 0.9, z);
+      for (const h of [0.6, 1.1, 1.6]) { const g = move(carbine, skins, -1.4, y + h, z); g.scale.setScalar(2.2); }
+    }
+    const length = BEND - START + (SHAFT.x - TURN);
+    for (let i = 0; i < 7; i++) { const g = move(carbine, skins, 0, y + 1.02, 0); g.scale.setScalar(2); guns.push({ g, s: i / 7 * length, length, START, BEND, TURN }); }
+    // the laser cage: posts round it, beams from the floor to over head height
+    const { x0, x1, z0, z1 } = CAGE, LASER = glow('#ff2440');
+    for (let h = 0.2; h <= 3; h += 0.35) { for (const z of [z0, z1]) box(x1 - x0, 0.025, 0.025, LASER, (x0 + x1) / 2, y + h, z); for (const x of [x0, x1]) box(0.025, 0.025, z1 - z0, LASER, x, y + h, (z0 + z1) / 2); }
+    const posts = [];
+    for (let x = x0; x <= x1 + 0.1; x += (x1 - x0) / 4) posts.push([x, z0], [x, z1]);
+    for (let z = z0 + (z1 - z0) / 5; z < z1 - 0.1; z += (z1 - z0) / 5) posts.push([x0, z], [x1, z]);
+    for (const [x, z] of posts) { box(0.16, 3.2, 0.16, BLACK, x, y + 1.6, z); box(0.2, 0.08, 0.2, RED, x, y + 3.24, z); }
+    for (const [x, z, ry] of [[x0 - 0.1, 1, -Math.PI / 2], [2.5, z0 - 0.1, Math.PI], [2.5, z1 + 0.1, 0]]) {
+      const sign = screen(3, 0.6, 512, (g, cw, ch) => { g.fillStyle = '#2a0308'; g.fillRect(0, 0, cw, ch); g.strokeStyle = '#ff2440'; g.lineWidth = 8; g.strokeRect(4, 4, cw - 8, ch - 8); g.fillStyle = '#ff5a6e'; g.textAlign = 'center'; g.font = `900 ${ch * 0.45}px system-ui`; g.fillText('LASERS · LETHAL', cw / 2, ch * 0.66); });
+      sign.position.set(x, y + 3.55, z); sign.rotation.y = ry; group.add(sign);
+    }
+  }
+  { // fourth floor: the control room
+    const y = FLOORS[3];
+    cyl(2.3, 2.5, 0.9, PANEL, 1, y + 0.45, 0, 0, 0, 0, 32); ring(2.25, 0.06, CYAN, 1, y + 0.93, 0); block(2, 1, 0, 2.4, 2.4);
     const world = move(new THREE.SphereGeometry(1.2, 18, 12), HOLO, 1, y + 2.4, 0); turning.push([world, 'y', 0.4]);
     for (const [r, tilt] of [[1.6, 0.4], [1.9, -0.3]]) { const hoop = move(new THREE.TorusGeometry(r, 0.02, 6, 48), CYAN, 1, y + 2.4, 0); hoop.rotation.x = Math.PI / 2 + tilt; turning.push([hoop, 'z', tilt * 2]); }
     for (const z of [-9, -4.5, 4.5, 9]) { // desks looking out of the west windows
@@ -276,12 +311,12 @@ export function createPlant(group, w, d) {
       for (const s of [-1.1, 1.1]) box(0.8, 0.9, 0.12, PANEL, -4.4, y + 0.45, z + s);
       for (const s of [-0.65, 0.65]) { box(0.06, 0.55, 1, BLACK, -4.75, y + 1.35, z + s); box(0.03, 0.45, 0.9, glow(s < 0 ? '#2f7bff' : '#53e0ff'), -4.71, y + 1.35, z + s); }
       box(0.5, 0.1, 0.5, PANEL, -3.3, y + 0.55, z); box(0.1, 0.8, 0.5, PANEL, -3.05, y + 0.95, z); box(0.12, 0.5, 0.12, STEEL, -3.3, y + 0.25, z);
-      block(1, -4.4, z, 0.55, 1.35);
+      block(2, -4.4, z, 0.55, 1.35);
     }
-    for (const z of [-12, 12]) { box(2.4, 3, 0.8, BLACK, 6.5, y + 1.5, z); for (let r = 0; r < 8; r++) box(2.1, 0.05, 0.03, r % 3 ? CYAN : AMBER, 6.5, y + 0.4 + r * 0.33, z - Math.sign(z) * 0.42); block(1, 6.5, z, 1.2, 0.4); }
+    for (const z of [-12, 12]) { box(2.4, 3, 0.8, BLACK, 6.5, y + 1.5, z); for (let r = 0; r < 8; r++) box(2.1, 0.05, 0.03, r % 3 ? CYAN : AMBER, 6.5, y + 0.4 + r * 0.33, z - Math.sign(z) * 0.42); block(2, 6.5, z, 1.2, 0.4); }
   }
   for (const y of FLOORS.slice(1)) for (const [x, z] of [[-3, -7], [3, -7], [-3, 3], [3, 3], [1, 10]]) { ring(1.1, 0.07, WHITE, x, y + 4.4, z); ring(0.6, 0.05, CYAN, x, y + 4.3, z); }
-  const wall = [['FLEET STATUS', 1], ['CAMPUS GRID', 4]].map(([title, seed], i) => { const m = stats(title, seed); m.position.set(X - 0.4, FLOORS[2] + 2.4, i ? 4 : -4); m.rotation.y = -Math.PI / 2; group.add(m); return m; });
+  const wall = [['FLEET STATUS', 1], ['CAMPUS GRID', 4]].map(([title, seed], i) => { const m = stats(title, seed); m.position.set(X - 0.4, FLOORS[3] + 2.4, i ? 4 : -4); m.rotation.y = -Math.PI / 2; group.add(m); return m; });
 
   for (const [material, parts] of bins) {
     const mesh = new THREE.Mesh(mergeGeometries(parts), material);
@@ -302,6 +337,10 @@ export function createPlant(group, w, d) {
         h.part.scale.setScalar(0.3 + made * 0.9); h.part.rotation.y += dt;
         h.nozzle.position.x = h.spot.position.x = h.x + Math.sin(t * 3 + h.k) * 0.5;
         h.nozzle.position.z = h.spot.position.z = h.z + Math.cos(t * 4.1 + h.k) * 0.4;
+      }
+      for (const a of guns) { // along the gun line and into the shaft
+        const s = (a.s + t * 0.8) % a.length, first = a.BEND - a.START;
+        if (s < first) { a.g.position.x = a.TURN; a.g.position.z = a.START + s; a.g.rotation.y = 0; } else { a.g.position.x = a.TURN + (s - first); a.g.position.z = a.BEND; a.g.rotation.y = Math.PI / 2; }
       }
       scan.position.y = 1.1 + (Math.sin(t * 2) + 1) * 0.7; beam.position.y = 0.4 + (Math.sin(t * 1.7) + 1) * 1.9;
       emblem.position.y = ROOF + 2.9 + Math.sin(t) * 0.2;
