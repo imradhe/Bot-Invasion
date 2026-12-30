@@ -85,7 +85,7 @@ let drop = null; // the height being fallen to as you jump out of the window
 let aiming = false;
 
 player.hit = (amount, from) => {
-  if (cheats.on.health) return;
+  if (cheats.on.health || cheats.on.ghost) return;
   if (player.hp <= 0 || player.roll > 0 || player.safe < 0 || Math.abs(player.h - (from?.h || 0)) > 1.8) return; // nothing reaches through a floor
   player.hp = Math.max(0, player.hp - amount); player.safe = 0; character.flash(); sound('hurt');
   $('hurt').style.opacity = 0.7; setTimeout(() => $('hurt').style.opacity = 0, 120);
@@ -102,6 +102,7 @@ const cheats = createCheats((code, about, on) => {
     return;
   }
   if (code === 'HEALTH' && on) player.hp = 100;
+  if (code === 'GHOST') { player.unseen = on; character.fade(on); }
   if (code === 'FLY') {
     // pressing F has only just landed you: the rest of the word must not take off again
     if (performance.now() - landedAt < 2000) { cheats.on.fly = false; return; }
@@ -601,7 +602,7 @@ function clearance(pitch, distance) {
 }
 function follow(dt, snap) {
   const base = TH(player.x, -player.y) + (snap ? player.h : player.shown);
-  const hall = !cheats.on.fly && works.inside(player), indoors = inside && !cheats.on.fly; // the factory is tall: more room for the camera than a corridor
+  const hall = !cheats.on.fly && (works.inside(player) || works.inStore(player)), indoors = inside && !cheats.on.fly; // the factory is tall: more room for the camera than a corridor
   const distance = indoors ? Math.min(view.distance, 3.4) : hall ? Math.min(view.distance, 6) : aiming ? view.distance * 0.6 : view.distance, pitch = indoors ? Math.min(view.pitch, 0.4) : hall ? Math.min(view.pitch, 0.6) : view.pitch;
   look.set(player.x, base + 1.45, -player.y);
   const clear = clearance(pitch, distance);
@@ -612,7 +613,7 @@ function follow(dt, snap) {
   camera.position.y += close * 0.4; look.y += close * 0.25;
   character.object.visible = reach * distance > 1.9; // otherwise your own head fills the screen
   if (indoors) camera.position.y = Math.min(camera.position.y, base + 2.7);
-  else if (hall) camera.position.y = Math.min(camera.position.y, base + 5.5);
+  else if (hall) camera.position.y = THREE.MathUtils.clamp(camera.position.y, base + 0.3, base + (works.inside(player) && player.h > 3 ? 3.8 : 5.5));
   camera.position.y = Math.max(camera.position.y, TH(camera.position.x, camera.position.z) + 0.3);
   look.y += 0.7; // keeps the crosshair above your head
   camera.lookAt(look);
@@ -745,7 +746,7 @@ function hud(now) {
   walker.p.set(player.x, player.h, -player.y); walker.yaw = player.facing + Math.PI;
   const here = where();
   inside = !!here.inside; placeName = here.n;
-  $('place').textContent = works.inside(player) ? 'Bot Works · Assembly line' : here.inside && here.d ? `${here.n} · ${here.d}` : here.n;
+  $('place').textContent = works.inside(player) ? `Bot Works · ${['First floor · Assembly line', 'Second floor · Fabrication', 'Third floor · Control room'][works.floor(player.h) - 1]}` : works.inStore(player) ? 'Bot Works · Warehouse' : here.inside && here.d ? `${here.n} · ${here.d}` : here.n;
 }
 
 const combat = createCombat(scene, player);

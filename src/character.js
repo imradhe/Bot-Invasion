@@ -1,6 +1,7 @@
 // Animated people and robots from Kenney's Mini Characters, with weapons in their right hand.
 import * as THREE from 'three';
-import { badge } from './logo.js';
+import { inlayMaterial } from './logo.js';
+import { botSkins, skinnedBot } from './botbody.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
 import { itemModel } from './items.js';
@@ -25,6 +26,7 @@ const bat = new THREE.Group();
 }
 const TYRE = new THREE.MeshStandardMaterial({ color: '#15171b', roughness: 0.8 });
 const SPOKE = new THREE.MeshBasicMaterial({ color: '#53e0ff' });
+let shell = null; // the bots' body, made once: every skeleton has its joints in the same order
 const WEAPONS = { blaster: blaster.scene, scatter, baton: baton.scene, bat };
 
 /** kind: 'hero' | 'robot'. Legs and body follow play(), the weapon arm can follow arm(). */
@@ -53,9 +55,17 @@ export function makeActor(kind, height, tint, silhouette = false) {
     }
   }
   const object = new THREE.Group(); object.add(model);
-  if (kind === 'robot') { // every bot is stamped on the chest
-    const torso = model.getObjectByName('torso'), mark = badge(height * 0.09);
-    mark.position.set(0, height * 0.28, height * 0.182); object.add(mark);
+  if (kind === 'robot') { // our own armour on the borrowed skeleton
+    const old = [], skinned = []; model.traverse(o => { if (o.isSkinnedMesh) { old.push(o); skinned.push(o); } });
+    const body = model.getObjectByName('body-mesh');
+    shell ||= skinnedBot(body.skeleton);
+    const skins = botSkins(tint || '#8b96a5'), mesh = new THREE.SkinnedMesh(shell, skins);
+    mesh.castShadow = true; mesh.frustumCulled = false; body.parent.add(mesh); mesh.bind(body.skeleton, body.bindMatrix);
+    old.forEach(o => o.removeFromParent());
+    materials.length = 0; materials.push(skins[0], skins[1]);
+    // the mark, set into the bezel on its breastplate
+    const torso = model.getObjectByName('torso'), mark = new THREE.Mesh(new THREE.CircleGeometry(0.052, 32), inlayMaterial());
+    mark.position.set(0, 0.292, 0.103); model.add(mark); materials.push(mark.material);
     if (torso) { object.updateMatrixWorld(true); torso.attach(mark); }
   }
   // wheels on the outside of each foot, only out for the run from the factory
@@ -129,6 +139,11 @@ export function makeActor(kind, height, tint, silhouette = false) {
       hand.add(held);
     },
     flash() { flashing = 0.12; },
+    /** See-through, for when nobody can see you. */
+    fade(on) {
+      for (const m of materials) { m.transparent = on; m.opacity = on ? 0.25 : 1; m.depthWrite = !on; m.needsUpdate = true; }
+      model.traverse(o => { if (o.isMesh && o.renderOrder === 1) o.visible = !on; }); // the outline drawn through walls
+    },
     /** Wheels out (turning at `speed` metres a second) or folded away. */
     wheels(speed, dt) {
       for (const w of wheels) { w.hub.visible = speed > 0; w.spin.rotation.x += speed / radius * dt; }

@@ -35,7 +35,23 @@ function textured(width, height, draw) {
   return new THREE.MeshBasicMaterial({ map, transparent: true, toneMapped: false });
 }
 
-let mark = null, plate = null;
+let mark = null, plate = null, inlay = null;
+/** The mark as part of a bot's own plating: lit and shaded like the rest of it, set into a shallow round recess. */
+export function inlayMaterial() {
+  if (!inlay) {
+    const canvas = document.createElement('canvas'); canvas.width = canvas.height = 256;
+    const g = canvas.getContext('2d');
+    const shade = g.createRadialGradient(128, 128, 98, 128, 128, 128); // the plating dips towards it
+    shade.addColorStop(0, '#000000b0'); shade.addColorStop(1, '#00000000');
+    g.fillStyle = shade; g.beginPath(); g.arc(128, 128, 128, 0, 7); g.fill();
+    drawMark(g, 128, 128, 104);
+    g.lineWidth = 7;
+    g.strokeStyle = '#00000099'; g.beginPath(); g.arc(128, 128, 105, Math.PI * 0.9, Math.PI * 1.9); g.stroke(); // the upper lip in shadow
+    g.strokeStyle = '#ffffff88'; g.beginPath(); g.arc(128, 128, 105, -Math.PI * 0.1, Math.PI * 0.9); g.stroke(); // the lower one catching light
+    inlay = new THREE.CanvasTexture(canvas); inlay.colorSpace = THREE.SRGBColorSpace; inlay.anisotropy = 8;
+  }
+  return new THREE.MeshStandardMaterial({ map: inlay, emissive: '#000000', roughness: 0.55, metalness: 0.25, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
+}
 const disc = new THREE.CircleGeometry(1, 32), board = new THREE.PlaneGeometry(1, 0.32);
 /** The mark as a badge to stick on a thing, facing +z. */
 export function badge(radius) {

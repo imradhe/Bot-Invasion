@@ -4,12 +4,13 @@ const CODES = {
   FLY: ['fly', 'Flying. Space rises, C sinks, Shift is faster, F to land'],
   FAST: ['fast', 'Fast walking'],
   JUMP: [null, 'Jump anywhere'],
+  GHOST: ['ghost', 'Invisible to bots'], // (not INVISIBLE: its first letter opens the inventory)
 };
 const PAUSE = 1500; // milliseconds between letters before a code is given up on
 
 /** `used(code, about, on)` is told of each code completed. */
 export function createCheats(used) {
-  const on = { health: false, fly: false, fast: false };
+  const on = { health: false, fly: false, fast: false, ghost: false };
   let typed = '', last = 0;
   return {
     on,

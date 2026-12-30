@@ -263,7 +263,7 @@ export function createCombat(scene, player) {
     squad.kinds.forEach((_, n) => spawn(squad, n));
   }
   squads.forEach(q => q.startWay = q.way);
-  // a wiped out road squad is built again and marches out of the factory gate, two abreast
+  // a wiped out road squad is replaced out of the warehouse, if it has enough in stock, and they set out two abreast
   let factory = null, cleared = () => false;
   function send(squad) {
     squad.s = squad.start; squad.way = squad.startWay; squad.wait = REBUILD; squad.offset = { x: 0, y: 0 }; squad.goal = null;
@@ -280,7 +280,7 @@ export function createCombat(scene, player) {
 
   // a bot that notices you tells its own squad, and nobody else
   function alert(b, at) {
-    if (b.state === 'dead') return;
+    if (b.state === 'dead' || player.unseen) return; // not even a blow tells them where you are
     b.seen = { x: at.x, y: at.y };
     if (!['patrol', 'search', 'march'].includes(b.state)) return;
     for (const o of bots) if (o.squad === b.squad && ['patrol', 'search', 'march'].includes(o.state)) { o.state = 'alert'; o.t = 0.4; o.seen = { ...b.seen }; }
@@ -334,7 +334,7 @@ export function createCombat(scene, player) {
 
   function think(b, dt) {
     const K = b.K, d = distance(b, player), alive = player.hp > 0;
-    const sight = alive && d < 42 && sees(b, player);
+    const sight = alive && !player.unseen && d < 42 && sees(b, player);
     b.moving = 0; b.cool -= dt; b.t -= dt;
     // notice the player: ahead of them within sightRange, or very close in any direction
     const ahead = Math.cos(angleTo(b, player) - b.facing) > 0.2;
@@ -356,7 +356,7 @@ export function createCombat(scene, player) {
     } else if (b.state === 'chase') {
       const post = b.squad.posts?.[b.n], from = post ? post.from : b.squad.points[0], to = post ? post.to : b.squad.points.at(-1);
       const lost = b.route ? d > 30 : segmentDistance(b.x, b.y, from.x, from.y, to.x, to.y) > GIVE_UP + (b.squad.radius || 0);
-      if (!alive || lost) { b.state = after(b); return; }
+      if (!alive || lost || player.unseen) { b.state = after(b); return; }
       if (b.kind === 'blue') {
         if (b.cover) {
           go(b, b.cover, K.speed, dt);
@@ -472,7 +472,7 @@ export function createCombat(scene, player) {
     for (const q of squads) {
       const crew = bots.filter(b => b.squad === q && b.state !== 'dead');
       // indoors, broken is broken; a road squad is replaced from the factory
-      if (!crew.length) { if (!q.indoor && factory && (q.wait -= dt) <= 0) send(q); continue; }
+      if (!crew.length) { if (!q.indoor && factory && (q.wait -= dt) <= 0 && factory.take(q.kinds)) send(q); continue; }
       // the squad moves along its beat only while all of it is on patrol
       if (crew.every(b => b.state === 'patrol')) {
         if (q.radius) roam(q, dt);

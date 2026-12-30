@@ -1,74 +1,35 @@
 // The bots' manufacturing unit, on the empty ground east of OBH. Every replacement bot walks out of its gate and takes the
 // roads to its post.
 import * as THREE from 'three';
-import { drawMark } from './logo.js';
 import { barred } from './nav.js';
 import { roadKey } from './access.js';
-import { SITE, GATE, siteRing } from './site.js';
+import { SITE, GATE, STORE, MODELS, siteRing } from './site.js';
 import { createAssembly, belts } from './assembly.js';
+import { createPlant, FLOORS, ROOF, STAIR } from './plant.js';
+import { createWarehouse } from './warehouse.js';
 
 const FLOOR = 3.16; // the factory floor, just above the highest ground on the plot
 
-const mat = (color, extra) => new THREE.MeshStandardMaterial({ color, roughness: 0.7, ...extra });
-const glow = color => new THREE.MeshBasicMaterial({ color });
-
-function sign(width, height) {
-  const c = document.createElement('canvas'); c.width = 1024; c.height = 256;
-  const g = c.getContext('2d');
-  g.fillStyle = '#14181f'; g.fillRect(0, 0, 1024, 256);
-  g.strokeStyle = '#ff3b30'; g.lineWidth = 14; g.strokeRect(14, 14, 996, 228);
-  g.textAlign = 'center';
-  drawMark(g, 128, 128, 88);
-  g.fillStyle = '#ff5a4d'; g.font = '900 110px system-ui'; g.fillText('BOT WORKS', 600, 138);
-  g.fillStyle = '#c9d2de'; g.font = '700 46px system-ui'; g.fillText('BLUE LOCUS ROBOTICS', 600, 208);
-  const map = new THREE.CanvasTexture(c); map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 8;
-  return new THREE.Mesh(new THREE.PlaneGeometry(width, height), new THREE.MeshBasicMaterial({ map }));
-}
 
 export function createFactory({ scene, campus, TH }) {
   const group = new THREE.Group(), w = SITE.w, d = SITE.h;
-  const add = (geometry, material, x = 0, y = 0, z = 0) => {
-    const m = new THREE.Mesh(geometry, material); m.position.set(x, y, z); m.castShadow = m.receiveShadow = true; group.add(m); return m;
+  // what is in the warehouse: each bot off the line adds one, and each replacement takes one out
+  const store = createWarehouse({ scene, campus, TH });
+  const stock = Object.fromEntries(Object.entries(MODELS).map(([k, m]) => [k, m.start]));
+  const stored = kind => { if (stock[kind] < MODELS[kind].cap) { stock[kind]++; store.receive(kind); } };
+  /** The colour the warehouse is shortest of, counting those on the line; null if it has room for none. */
+  const next = building => {
+    let best = null, most = 0;
+    for (const [kind, { cap }] of Object.entries(MODELS)) {
+      const short = (cap - stock[kind] - (building[kind] || 0)) / cap;
+      if (short > most) { best = kind; most = short; }
+    }
+    return best;
   };
-  const box = (a, b, c, material, x, y, z) => add(new THREE.BoxGeometry(a, b, c), material, x, y, z);
-  const wall = mat('#6d7681', { metalness: 0.45, roughness: 0.55 }), rib = mat('#565e69', { metalness: 0.5 }), dark = mat('#20242b'),
-    roof = mat('#8a3a2e', { metalness: 0.35 }), steel = mat('#aab2bd', { metalness: 0.8, roughness: 0.35 }), yellow = mat('#f2c230');
-
-  box(w + 1, 1.6, d + 1, mat('#77746c', { emissive: '#77746c', emissiveIntensity: 0.2 }), 0, -0.8, 0); // the slab, deep enough to meet sloping ground
-  // hollow, with the gate open in the west wall
-  const inner = mat('#6d7681', { metalness: 0.3, emissive: '#3a414b' });
-  for (const z of [-d / 2 + 0.15, d / 2 - 0.15]) box(w, 7.2, 0.3, inner, 0, 3.6, z);
-  box(0.3, 7.2, d, inner, w / 2 - 0.15, 3.6, 0);
-  for (const z of [-1, 1]) box(0.3, 7.2, d / 2 - 3.5, inner, -w / 2 + 0.15, 3.6, z * (d / 4 + 1.75));
-  box(0.3, 2.4, 7, inner, -w / 2 + 0.15, 6, 0);
-  for (let z = -d / 2; z <= d / 2; z += 2) for (const x of [-w / 2, w / 2]) if (x > 0 || Math.abs(z) > 3.5) box(0.25, 7, 0.25, rib, x, 3.7, z);
-  for (let x = -w / 2; x <= w / 2; x += 2.25) for (const z of [-d / 2, d / 2]) box(0.25, 7, 0.25, rib, x, 3.7, z);
-  // a sawtooth roof, its glass facing north
-  const tooth = new THREE.Shape([[-3.5, 0], [3.5, 0], [-3.5, 2.6]].map(p => new THREE.Vector2(...p)));
-  for (let i = 0; i < 4; i++) {
-    const z = -d / 2 + 3.5 + i * 7;
-    // no shadow from the roof: the daylight is let in
-    add(new THREE.ExtrudeGeometry(tooth, { depth: w, bevelEnabled: false }).rotateY(-Math.PI / 2), roof, w / 2, 7.2, z).castShadow = false;
-    box(w - 1, 1.8, 0.1, glow('#ffb257'), 0, 8.3, z - 3.56);
-  }
-  for (const [z, h] of [[-9, 9], [-5, 7]]) { // chimneys
-    add(new THREE.CylinderGeometry(0.9, 1.15, h, 18), mat('#8d8f93'), 6, 7 + h / 2, z);
-    add(new THREE.CylinderGeometry(1.05, 1.05, 0.5, 18), mat('#b3362b'), 6, 7 + h - 0.6, z);
-  }
-  // the gate, on the road side
-  const face = -w / 2 - 0.06;
-  for (const z of [-3.75, 3.75]) {
-    box(0.35, 4.9, 0.5, yellow, face - 0.1, 2.65, z);
-    for (let y = 0.5; y < 5; y += 0.9) box(0.37, 0.4, 0.52, dark, face - 0.1, y, z);
-    box(0.3, 0.3, 0.3, glow('#ff2a1a'), face - 0.3, 5.4, z);
-  }
-  box(0.5, 0.45, 8, steel, face - 0.1, 5.05, 0);
-  box(0.12, 0.25, 6.6, glow('#ff7a3c'), face - 0.05, 4.55, 0);
-  const line = createAssembly(group);
-  const name = sign(9, 2.25); name.position.set(face - 0.08, 6.45, 0); name.rotation.y = -Math.PI / 2; group.add(name);
-  for (const y of [1.6, 2.3]) box(w * 0.8, 0.25, 0.25, steel, 0, y, d / 2 + 0.3); // pipes
-  for (const x of [-6, -2, 2, 6]) box(2.2, 1.1, 0.1, glow('#ffb257'), x, 4.8, d / 2 + 0.07);
-
+  store.update(0, stock);
+  const plant = createPlant(group, w, d), line = createAssembly(group, stored, next);
+  // from the warehouse door, round the north end of the works, to the gate where the roads begin
+  const DOOR = [{ x: STORE.x - STORE.w / 2 - 0.5, y: STORE.door }, { x: -247.5, y: STORE.door }, { x: -247.5, y: -6.5 }, { x: GATE.x - 0.8, y: -6.5 }, { x: GATE.x, y: GATE.y }];
   group.position.set(SITE.x, FLOOR, -SITE.y);
   scene.add(group); group.userData.game = group.userData.moves = false; // it stands where it is built
   group.updateMatrixWorld(true);
@@ -76,8 +37,28 @@ export function createFactory({ scene, campus, TH }) {
   const seg = (x0, z0, x1, z1, top = 7) => campus.world.seg(SITE.x + x0, -SITE.y + z0, SITE.x + x1, -SITE.y + z1, -1, top);
   seg(-w / 2, -d / 2, w / 2, -d / 2); seg(w / 2, -d / 2, w / 2, d / 2); seg(w / 2, d / 2, -w / 2, d / 2);
   seg(-w / 2, -d / 2, -w / 2, -3.5); seg(-w / 2, 3.5, -w / 2, d / 2);
-  for (const [x0, z0, x1, z1] of belts) for (const [a, b, c, e] of [[x0, z0, x1, z0], [x1, z0, x1, z1], [x1, z1, x0, z1], [x0, z1, x0, z0]]) seg(a, b, c, e, 1.1);
+  // the tall fittings also keep the camera out of themselves
+  for (const [rects, top] of [[belts, 1.1], [plant.solids, 3]]) for (const [x0, z0, x1, z1] of rects) for (const [a, b, c, e] of [[x0, z0, x1, z0], [x1, z0, x1, z1], [x1, z1, x0, z1], [x0, z1, x0, z0]]) seg(a, b, c, e, top);
   campus.world.surf([siteRing()], FLOOR, true);
+
+  // the upper floors, each with the stair well cut out of it, walled all round
+  const map = (x, z) => [SITE.x + x, SITE.y - z], well = [map(STAIR.x0, STAIR.z0), map(STAIR.x1, STAIR.z0), map(STAIR.x1, STAIR.z1), map(STAIR.x0, STAIR.z1)];
+  for (const y of FLOORS.slice(1)) campus.world.surf([siteRing(), well], FLOOR + y, true);
+  const base = FLOOR - TH(SITE.x + STAIR.x0, -SITE.y + STAIR.z1); // the ground floor, as the collision measures it
+  const rail = (x0, z0, x1, z1, y0, y1) => campus.world.seg(SITE.x + x0, -SITE.y + z0, SITE.x + x1, -SITE.y + z1, y0, y1);
+  const high = base + FLOORS[1] - 0.3, roof = base + ROOF;
+  const X = w / 2, Z = d / 2;
+  for (const [x0, z0, x1, z1] of [[-X, -Z, X, -Z], [X, -Z, X, Z], [X, Z, -X, Z], [-X, Z, -X, -Z]]) rail(x0, z0, x1, z1, high, roof);
+  // a dog-leg stair from each floor to the next, climbing north in the west lane and coming back in the east one
+  for (let i = 0; i + 1 < FLOORS.length; i++)
+    campus.world.stair([SITE.x + STAIR.x0, -SITE.y + STAIR.z1], [1, 0], [0, -1], STAIR.x1 - STAIR.x0, STAIR.z1 - STAIR.z0, base + FLOORS[i], FLOORS[i + 1] - FLOORS[i], 0.1);
+  const mid = (STAIR.x0 + STAIR.x1) / 2, top = base + FLOORS.at(-1);
+  rail(STAIR.x0, STAIR.z0, STAIR.x0, STAIR.z1, -1, top + 1.5); rail(STAIR.x1, STAIR.z0, STAIR.x1, STAIR.z1, -1, top + 1.5);
+  rail(STAIR.x0, STAIR.z0, STAIR.x1, STAIR.z0, -1, top + 1.5); rail(mid, STAIR.z0 + 1.3, mid, STAIR.z1, -1, top + 1.5);
+  rail(mid, STAIR.z1, STAIR.x1, STAIR.z1, -1, base + 1); // no walking in under the stair
+  rail(STAIR.x0, STAIR.z1, mid, STAIR.z1, top - 0.5, top + 1.5); // and no stepping off at the top
+  // what stands on each upper floor
+  plant.upstairs.forEach((rects, i) => { for (const [x0, z0, x1, z1] of rects) for (const [a, b, c, e] of [[x0, z0, x1, z0], [x1, z0, x1, z1], [x1, z1, x0, z1], [x0, z1, x0, z0]]) rail(a, b, c, e, base + FLOORS[i + 1] - 0.3, base + FLOORS[i + 1] + 1.6); });
 
   // ---------- the way from the gate to anywhere, along the roads ----------
   let nodes = null;
@@ -125,18 +106,36 @@ export function createFactory({ scene, campus, TH }) {
   }
 
   return {
-    gate: GATE,
+    /** Where replacements set off from: just inside the warehouse door. */
+    gate: { x: STORE.x - STORE.w / 2 + 3, y: STORE.door },
+    /** Take a squad's worth out of the warehouse, if it has every colour of it. */
+    take(kinds) {
+      const want = {};
+      for (const k of kinds) want[k] = (want[k] || 0) + 1;
+      if (Object.entries(want).some(([k, n]) => stock[k] < n)) return false;
+      for (const [k, n] of Object.entries(want)) stock[k] -= n;
+      return true;
+    },
+    get stock() { return stock; },
+    /** Which floor you are on, counted as IIIT does: the ground floor is the first. */
+    floor: h => 1 + FLOORS.filter(y => h > y - 1).length - 1,
+    inStore: store.inside,
     /** Is this map position under the factory's roof? */
     inside: p => Math.abs(p.x - SITE.x) < w / 2 && Math.abs(p.y - SITE.y) < d / 2,
-    /** The line runs while you are near enough to see it. */
-    update(dt, p) { if (Math.hypot(p.x - SITE.x, p.y - SITE.y) < 60) line.update(dt); },
-    /** Points to walk through from the gate to `to`. */
+    /** It all runs while you are near enough to see it. */
+    update(dt, p) {
+      const far = Math.hypot(p.x - SITE.x, p.y - SITE.y);
+      if (far < 180) plant.update(dt);
+      line.update(dt); // watched or not: the warehouse is filled by what comes off it
+      store.update(dt, stock);
+    },
+    /** Points to walk through from the warehouse to `to`. */
     route(to) {
       nodes ||= survey();
       const gap = n => Math.hypot(n.x - to.x, n.y - to.y);
       const path = [{ x: to.x, y: to.y }];
       for (let n = nodes.reduce((best, n) => gap(n) < gap(best) ? n : best); n; n = n.from) path.unshift({ x: n.x, y: n.y });
-      return path;
+      return [...DOOR, ...path];
     },
   };
 }

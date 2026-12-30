@@ -2,30 +2,37 @@
 // Everything is in the building's own metres: x east, z south, the floor at y = 0, the gate in the west wall.
 import * as THREE from 'three';
 import { makeActor } from './character.js';
+import { botSkins, standingBot } from './botbody.js';
+import { MODELS } from './site.js';
 
 // lit from within as well, so that nothing is murky under the roof or at night
 const lit = (color, extra) => new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.28, roughness: 0.6, ...extra });
 const glow = color => new THREE.MeshBasicMaterial({ color });
-const STEEL = lit('#9aa3ae', { metalness: 0.5 }), DARK = lit('#22262d'), YELLOW = lit('#f2c230'), BARE = lit('#b9c0c9', { metalness: 0.6 });
-const PAINT = [lit('#ffd21f'), lit('#2f7bff'), lit('#ffd21f')];
+const STEEL = lit('#5d6877', { metalness: 0.7 }), DARK = lit('#161a22'), FRAME = lit('#d5dde8'), BARE = lit('#b9c0c9', { metalness: 0.6 });
 const BELT = 0.7; // height of the belt
 
-// the belt: down the east side, along the south end, back up and out through the gate
-const PATH = [[5, -11], [5, 10], [-3, 10], [-3, 2.2], [-11, 2.2]];
+// the belt: down the east side, along the south end and back up to where the arm lifts them off
+const PATH = [[5, -11], [5, 10], [-3, 10], [-3, 2.2]];
 const LEGS = PATH.slice(1).map((b, i) => ({ a: PATH[i], b, len: Math.hypot(b[0] - PATH[i][0], b[1] - PATH[i][1]) }));
 const LENGTH = LEGS.reduce((s, l) => s + l.len, 0);
 const STAGES = ['FRAME', 'TORSO', 'ARMS', 'HEAD + CHIP', 'PAINT', 'WHEELS + POWER'];
-const FIRST = 3, GAP = (LENGTH - FIRST - 2) / STAGES.length; // where the first station is, and from one to the next
-const MOVE = 2, WORK = 2.5; // seconds the belt runs, and stands while the stations work
+const FIRST = 3, GAP = (LENGTH - FIRST) / STAGES.length; // where the first station is, and from one to the next: one more step reaches the end
+const MOVE = 2, WORK = 3.2; // seconds the belt runs, and stands while the stations and the arm work
+const END = FIRST + GAP * STAGES.length;
+// the arm: its foot, where it lifts from and where it sets down, and where they roll off to
+const BASE = [-4.6, 1.2], PICK = PATH.at(-1), DROP = [-5.8, -0.5], REACH = 1.8, SHOULDER = 2.6, GRIP = 1.55;
+// out through the gate, round the north end and in at the warehouse door
+const TO_STORE = [[-11.4, -0.5], [-11.4, -17.5], [12.5, -17.5], [12.5, -5], [19, -5]], DRIVE = 5;
 function along(s) {
   for (const l of LEGS) {
     if (s <= l.len) { const k = s / l.len; return { x: l.a[0] + (l.b[0] - l.a[0]) * k, z: l.a[1] + (l.b[1] - l.a[1]) * k, turn: Math.atan2(l.b[0] - l.a[0], l.b[1] - l.a[1]) }; }
     s -= l.len;
   }
-  return { x: PATH.at(-1)[0], z: PATH.at(-1)[1], turn: -Math.PI / 2 };
+  return { x: PATH.at(-1)[0], z: PATH.at(-1)[1], turn: Math.PI };
 }
-/** The rectangles the belt covers: [x0, z0, x1, z1]. */
-export const belts = LEGS.map(({ a, b }) => [Math.min(a[0], b[0]) - 0.65, Math.min(a[1], b[1]) - 0.65, Math.max(a[0], b[0]) + 0.65, Math.max(a[1], b[1]) + 0.65]);
+/** The rectangles you cannot walk through, [x0, z0, x1, z1]: the belt, and the arm's foot. */
+const track = LEGS.map(({ a, b }) => [Math.min(a[0], b[0]) - 0.65, Math.min(a[1], b[1]) - 0.65, Math.max(a[0], b[0]) + 0.65, Math.max(a[1], b[1]) + 0.65]);
+export const belts = [...track, [BASE[0] - 0.55, BASE[1] - 0.55, BASE[0] + 0.55, BASE[1] + 0.55]];
 
 function board(lines, width, height, color) {
   const c = document.createElement('canvas'); c.width = 512; c.height = Math.round(512 * height / width);
@@ -38,15 +45,20 @@ function board(lines, width, height, color) {
   return new THREE.Mesh(new THREE.PlaneGeometry(width, height), new THREE.MeshBasicMaterial({ map }));
 }
 
-export function createAssembly(group) {
+/** `stored(kind)` is told of each bot that reaches the warehouse. `next(building)` is asked which kind to begin,
+ *  given how many of each are already being built: null if the warehouse will have no place for another. */
+export function createAssembly(group, stored, next) {
   const add = (geometry, material, x = 0, y = 0, z = 0, to = group) => {
     const m = new THREE.Mesh(geometry, material); m.position.set(x, y, z); to.add(m); return m;
   };
   const box = (a, b, c, material, x, y, z, to) => add(new THREE.BoxGeometry(a, b, c), material, x, y, z, to);
 
-  for (const [x0, z0, x1, z1] of belts) {
+  for (const [x0, z0, x1, z1] of track) {
     box(x1 - x0 - 0.1, BELT - 0.12, z1 - z0 - 0.1, STEEL, (x0 + x1) / 2, (BELT - 0.12) / 2, (z0 + z1) / 2);
     box(x1 - x0 - 0.25, 0.12, z1 - z0 - 0.25, DARK, (x0 + x1) / 2, BELT - 0.06, (z0 + z1) / 2);
+    const edge = glow('#53e0ff'), long = x1 - x0 > z1 - z0; // light along both sides of the belt
+    for (const side of [-1, 1]) for (const y of [0.12, BELT - 0.1]) box(long ? x1 - x0 - 0.1 : 0.04, 0.05, long ? 0.04 : z1 - z0 - 0.1, edge,
+      long ? (x0 + x1) / 2 : (x0 + x1) / 2 + side * (x1 - x0 - 0.09) / 2, y, long ? (z0 + z1) / 2 + side * (z1 - z0 - 0.09) / 2 : (z0 + z1) / 2);
   }
   // rollers, which turn while the belt runs
   const rollers = [];
@@ -57,8 +69,10 @@ export function createAssembly(group) {
   // at each stage: a gantry over the belt, two working arms, sparks and its number
   const stations = STAGES.map((name, i) => {
     const s = FIRST + GAP * i, at = along(s), here = new THREE.Group(); here.position.set(at.x, 0, at.z); here.rotation.y = at.turn; group.add(here);
-    for (const x of [-0.95, 0.95]) box(0.18, 3, 0.18, YELLOW, x, 1.5, 0, here);
-    box(2.1, 0.22, 0.3, YELLOW, 0, 3, 0, here);
+    for (const x of [-0.95, 0.95]) box(0.18, 3, 0.18, FRAME, x, 1.5, 0, here);
+    box(2.1, 0.22, 0.3, FRAME, 0, 3, 0, here);
+    for (const x of [-0.85, 0.85]) box(0.04, 2.7, 0.04, glow('#53e0ff'), x, 1.5, 0, here);
+    box(1.7, 0.05, 0.34, glow('#2f7bff'), 0, 2.86, 0, here);
     const arms = [-1, 1].map(side => {
       const arm = new THREE.Group(); arm.position.set(side * 0.9, 2.3, 0); here.add(arm);
       box(0.8, 0.12, 0.12, STEEL, -side * 0.35, 0, 0, arm); box(0.12, 0.45, 0.12, DARK, -side * 0.72, -0.2, 0, arm);
@@ -66,7 +80,7 @@ export function createAssembly(group) {
       return arm;
     });
     const sparks = Array.from({ length: 14 }, () => { const m = box(0.04, 0.04, 0.04, glow(i === 4 ? '#9fe3ff' : '#ffd23f'), 0, 0, 0, here); m.visible = false; return m; });
-    const sign = board([[`STAGE ${i + 1}`, 52, '#53e0ff'], [name, name.length > 10 ? 46 : 70, '#ffffff']], 2.4, 1.1, '#ffd23f');
+    const sign = board([[`STAGE ${i + 1}`, 52, '#53e0ff'], [name, name.length > 10 ? 46 : 70, '#ffffff']], 2.4, 1.1, '#53e0ff');
     const out = new THREE.Vector2(1 - at.x, 1 - at.z).normalize(); // turned to the middle of the floor
     sign.position.set(at.x + out.x * 0.2, 3.75, at.z + out.y * 0.2); sign.rotation.y = Math.atan2(out.x, out.y); group.add(sign);
     return { s, arms, sparks };
@@ -78,46 +92,125 @@ export function createAssembly(group) {
     box(1.2, 0.8, 1.5, lit('#3f6f8f'), 8, 0.4, z);
     for (let k = 0; k < 9; k++) box(0.25, 0.25, 0.25, fill, 7.7 + (k % 3) * 0.3, 0.9, z - 0.4 + Math.floor(k / 3) * 0.4).rotation.y = k;
   }
-  const title = board([['ASSEMBLY LINE', 54, '#ff5a4d'], ['BLUE LOCUS ROBOTICS', 30, '#c9d2de']], 7, 1.9, '#ff3b30');
-  title.position.set(8.8, 4.8, 0); title.rotation.y = -Math.PI / 2; group.add(title);
-  for (const x of [-5, 1, 6]) for (const z of [-9, 0, 9]) box(0.25, 0.08, 3.5, glow('#fff3d6'), x, 6.9, z); // ceiling lamps
+  const title = board([['ASSEMBLY LINE', 54, '#eaf7ff'], ['BLUE LOCUS ROBOTICS', 30, '#53e0ff']], 7, 1.9, '#2f7bff');
+  title.position.set(8.4, 5.4, 0); title.rotation.y = -Math.PI / 2; group.add(title);
 
   // ---------- the bots on the line ----------
-  function body(tint) {
+  const STAGE_PARTS = [['leg-left', 'leg-right'], ['torso'], ['arm-left', 'arm-right'], ['head']].map(j => standingBot(j));
+  const primer = [BARE, DARK, DARK]; // before the paint and the power
+  function body(kind) {
+    const { tint, size } = MODELS[kind];
     const g = new THREE.Group(); group.add(g);
-    const part = () => { const p = new THREE.Group(); g.add(p); return p; };
-    const parts = [part(), part(), part(), part()], meshes = [];
-    const piece = (n, geometry, x, y, z, fixed) => { const m = add(geometry, fixed || BARE, x, y, z, parts[n]); if (!fixed) meshes.push(m); };
-    for (const x of [-0.14, 0.14]) piece(0, new THREE.BoxGeometry(0.18, 0.3, 0.22), x, 0.15, 0);
-    piece(1, new THREE.BoxGeometry(0.54, 0.46, 0.34), 0, 0.53, 0);
-    for (const x of [-0.37, 0.37]) piece(2, new THREE.BoxGeometry(0.15, 0.4, 0.17), x, 0.52, 0);
-    piece(3, new THREE.BoxGeometry(0.5, 0.4, 0.42), 0, 1, 0);
-    for (const x of [-0.11, 0.11]) piece(3, new THREE.BoxGeometry(0.08, 0.08, 0.02), x, 1.02, 0.22, DARK);
-    piece(3, new THREE.CylinderGeometry(0.02, 0.02, 0.18, 6), 0, 1.29, 0, DARK);
-    piece(3, new THREE.SphereGeometry(0.07, 10, 8), 0, 1.42, 0);
-    const done = makeActor('robot', 1.5, tint === PAINT[1] ? '#2f7bff' : '#e8b923'); group.add(done.object); done.pose('idle');
-    return { g, parts, meshes, tint, done };
+    const skins = botSkins(tint);
+    const parts = STAGE_PARTS.map(geometry => { const m = new THREE.Mesh(geometry, primer); m.scale.setScalar(size / 0.845); g.add(m); return m; });
+    const done = makeActor('robot', size, tint); group.add(done.object); done.pose('idle');
+    return { g, parts, skins, done, kind, grip: GRIP * size / 1.5 };
   }
-  const bots = STAGES.map((_, i) => body(PAINT[i % 2])).map((b, i) => ({ ...b, s: FIRST + GAP * i }));
-  let t = 0, clock = 0;
+
+  // ---------- the arm that lifts finished bots off and stands them on the floor ----------
+  box(1.1, 0.3, 1.1, DARK, BASE[0], 0.15, BASE[1]);
+  add(new THREE.CylinderGeometry(0.28, 0.4, SHOULDER, 14), FRAME, BASE[0], SHOULDER / 2, BASE[1]);
+  const rod = radius => add(new THREE.CylinderGeometry(radius, radius, 1, 10), FRAME);
+  const upper = rod(0.14), fore = rod(0.11), wrist = rod(0.05);
+  const joints = [0.24, 0.2, 0.13].map(r => add(new THREE.SphereGeometry(r, 12, 10), DARK));
+  const claw = new THREE.Group(); group.add(claw);
+  box(0.62, 0.1, 0.16, DARK, 0, 0, 0, claw);
+  const fingers = [-1, 1].map(side => { const f = box(0.07, 0.3, 0.14, STEEL, side * 0.3, -0.17, 0, claw); f.userData.side = side; return f; });
+  const V = (x, y, z) => new THREE.Vector3(x, y, z), up = V(0, 1, 0), shoulder = V(BASE[0], SHOULDER, BASE[1]);
+  const join = (mesh, a, b) => {
+    mesh.position.lerpVectors(a, b, 0.5); mesh.scale.y = a.distanceTo(b);
+    mesh.quaternion.setFromUnitVectors(up, b.clone().sub(a).normalize());
+  };
+  const tip = V(PICK[0], BELT + GRIP + 0.8, PICK[1]);
+  /** Put the claw at `tip`, the elbow bent upwards. */
+  function pose(shut) {
+    const end = tip.clone().add(V(0, 0.45, 0)), flat = V(end.x - shoulder.x, 0, end.z - shoulder.z);
+    const r = flat.length(), y = end.y - shoulder.y, d = Math.min(Math.hypot(r, y), REACH * 2 - 0.01);
+    const lift = Math.atan2(y, r) + Math.acos(d / (2 * REACH));
+    const elbow = shoulder.clone().add(flat.normalize().multiplyScalar(Math.cos(lift) * REACH)).add(V(0, Math.sin(lift) * REACH, 0));
+    join(upper, shoulder, elbow); join(fore, elbow, end); join(wrist, end, tip);
+    joints[0].position.copy(shoulder); joints[1].position.copy(elbow); joints[2].position.copy(end);
+    claw.position.copy(tip); claw.rotation.y = Math.atan2(end.x - shoulder.x, end.z - shoulder.z);
+    for (const f of fingers) f.position.x = f.userData.side * (shut ? 0.3 : 0.45);
+  }
+  // the claw's way through one lift: [how far through the work, x, height, z]
+  const rest = BELT + GRIP + 0.8;
+  const WAY = [[0, PICK[0], rest, PICK[1]], [0.22, PICK[0], BELT + GRIP, PICK[1]], [0.34, PICK[0], BELT + GRIP, PICK[1]], [0.5, PICK[0], 3.3, PICK[1]],
+    [0.72, DROP[0], 3.3, DROP[1]], [0.88, DROP[0], GRIP, DROP[1]], [0.94, DROP[0], GRIP, DROP[1]], [1, DROP[0], 3, DROP[1]]];
+  const HOLD = 0.3, LET_GO = 0.91;
+  const ease = k => k * k * (3 - 2 * k);
+  function claws(k, extra = 0) { // extra: how much higher the claw holds a taller bot
+    let n = 1; while (n < WAY.length - 1 && k > WAY[n][0]) n++;
+    const a = WAY[n - 1], b = WAY[n], m = ease(THREE.MathUtils.clamp((k - a[0]) / (b[0] - a[0]), 0, 1));
+    tip.set(a[1] + (b[1] - a[1]) * m, a[2] + (b[2] - a[2]) * m + extra, a[3] + (b[3] - a[3]) * m);
+  }
+
+  // ---------- the bots on the line ----------
+  // what is already on the belt when you first come; more are made as they are needed, and used again
+  const bots = Array.from({ length: STAGES.length }, (_, i) => ({ ...body(['yellow', 'blue', 'yellow', 'red', 'yellow', 'blue'][i % 6]), s: FIRST + GAP * i, state: 'line', x: 0, z: 0 }));
+  let carried = 0; // the extra height of the one in the claw
+  let t = MOVE, clock = 0, was = false, lifting = null, swing = 1;
 
   function update(dt) {
     clock += dt; t = (t + dt) % (MOVE + WORK);
-    const running = t < MOVE, run = running ? GAP / MOVE * dt : 0, working = !running;
+    const moving = t < MOVE, working = !moving;
+    if (moving && !was) { // a new frame comes on behind the others, of whatever is most wanted
+      const building = {};
+      for (const b of bots) if (b.state !== 'spare') building[b.kind] = (building[b.kind] || 0) + 1;
+      const kind = next(building);
+      if (kind) {
+        let fresh = bots.find(b => b.state === 'spare' && b.kind === kind);
+        if (!fresh) bots.push(fresh = { ...body(kind), x: 0, z: 0 });
+        Object.assign(fresh, { state: 'line', s: FIRST - GAP });
+      }
+    }
+    const running = moving && bots.some(b => b.state === 'line'); // an empty belt stands still
+    if (!moving && was) { // it stops: everything square under its station, and the arm takes the one at the end
+      for (const b of bots) if (b.state === 'line') b.s = FIRST + GAP * Math.round((b.s - FIRST) / GAP);
+      lifting = bots.find(b => b.state === 'line' && b.s > END - 0.1) || null;
+      if (lifting) { lifting.state = 'lifted'; swing = 0; carried = lifting.grip - GRIP; }
+    }
+    was = moving;
+    if (swing < 1) {
+      swing = Math.min(1, swing + dt / WORK * 1.02);
+      claws(swing, carried);
+      if (lifting && swing >= LET_GO) { Object.assign(lifting, { state: 'leaving', x: DROP[0], z: DROP[1], leg: 0 }); lifting = null; }
+    } else { tip.x += (PICK[0] - tip.x) * Math.min(1, dt * 3); tip.z += (PICK[1] - tip.z) * Math.min(1, dt * 3); tip.y += (rest - tip.y) * Math.min(1, dt * 3); }
+    pose(!!lifting && swing >= 0.22);
+
+    const run = running ? GAP / MOVE * dt : 0;
     for (const b of bots) {
-      b.s += run;
-      if (b.s >= LENGTH) b.s -= GAP * STAGES.length; // out of the gate; a new one is begun
+      if (b.state === 'line') b.s += run;
       // how many stations have finished with it
       let stage = 0;
       for (const st of stations) if (b.s > st.s + 0.3 || Math.abs(b.s - st.s) <= 0.3 && working && t > MOVE + WORK / 2) stage++;
-      const at = along(Math.max(0, b.s)), powered = stage === 6;
-      b.g.visible = !powered; b.done.object.visible = powered;
+      const powered = stage === STAGES.length;
+      let x, y = BELT, z, turn, speed = running ? 4 : 0.01;
+      if (b.state === 'line') { const at = along(Math.max(0, b.s)); x = at.x; z = at.z; turn = at.turn; }
+      else if (b.state === 'lifted') {
+        const held = swing >= HOLD;
+        x = held ? tip.x : PICK[0]; z = held ? tip.z : PICK[1]; y = held ? tip.y - b.grip : BELT;
+        // it is turned round to face the gate on the way down
+        turn = Math.PI + ease(THREE.MathUtils.clamp((swing - 0.5) / 0.3, 0, 1)) * Math.PI / 2;
+        speed = 0.01;
+      } else if (b.state === 'leaving') { // down on its wheels and off to the store
+        let step = DRIVE * dt;
+        while (step > 0 && b.leg < TO_STORE.length) {
+          const [tx, tz] = TO_STORE[b.leg], far = Math.hypot(tx - b.x, tz - b.z);
+          if (far <= step) { b.x = tx; b.z = tz; step -= far; b.leg++; } else { b.x += (tx - b.x) / far * step; b.z += (tz - b.z) / far * step; b.turn = Math.atan2(tx - b.x, tz - b.z); step = 0; }
+        }
+        x = b.x; z = b.z; y = 0; turn = b.turn ?? -Math.PI / 2; speed = DRIVE;
+        if (b.leg >= TO_STORE.length) { b.state = 'spare'; stored(b.kind); }
+      }
+      const seen = b.state !== 'spare' && !(b.state === 'line' && b.s < 0);
+      b.g.visible = seen && !powered; b.done.object.visible = seen && powered;
+      if (!seen) continue;
       b.parts.forEach((p, n) => p.visible = stage > n);
-      for (const m of b.meshes) m.material = stage >= 5 ? b.tint : BARE;
-      b.g.position.set(at.x, BELT, at.z); b.g.rotation.y = at.turn;
+      for (const p of b.parts) p.material = stage >= 5 ? b.skins : primer;
+      b.g.position.set(x, y, z); b.g.rotation.y = turn;
       if (powered) {
-        b.done.object.position.set(at.x, BELT, at.z); b.done.object.rotation.y = at.turn;
-        b.done.wheels(running ? 4 : 0.01, dt); b.done.update(dt);
+        b.done.object.position.set(x, y, z); b.done.object.rotation.y = turn;
+        b.done.wheels(speed, dt); b.done.update(dt);
       }
     }
     stations.forEach((st, i) => {
