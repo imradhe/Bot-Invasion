@@ -29,7 +29,13 @@ const STEPS = [
   { item: 5, act: 'Turn the cameras off', done: 'Turned the cameras off', brief: 'Turn the *cameras* off at the desk, so the bots cannot find you by them.', blip: true, scene: 'blackout' },
   { item: 7, act: 'Build the pulse blaster', craft: { battery: 3, circuit: 1 }, done: 'Built the pulse blaster', blip: true, scene: 'forge',
     brief: 'Build a *pulse blaster* in the *3D printing lab*, B3-102. It takes 3 batteries and 1 circuit: the lab has the filament.',
-    card: ['Congrats! You built the pulse blaster.', 'It shoots from a distance. Scroll to switch weapons.\nThe rest of the story comes in the next stage.', 'blaster'] },
+    card: ['Congrats! You built the pulse blaster.', 'It shoots from a distance. Scroll to switch weapons.\nBroken bots are still being replaced: a jammer would stop that.', 'blaster'] },
+  { item: 72, act: 'Take the jammer parts', done: 'Got the jammer parts', blip: true,
+    brief: 'Bots broken on the road are *replaced*. Get the parts for a *jammer* from the *Electronics Lab*, B3-103.',
+    card: ['Congrats! You got the jammer parts.', 'Plant the jammer at Vindhya Canteen.', 'jammer'] },
+  { item: 73, act: 'Plant the jammer', done: 'Planted the jammer', blip: true, scene: 'jammer',
+    brief: 'Plant the *jammer* at *Vindhya Canteen*.',
+    card: ['JAMMER ON', 'No replacement bots can reach Research Street or Vindhya Canteen.\nClear the bots there, and it stays clear.'] },
 ];
 // hints come up one at a time, each only once
 const HINTS = {
@@ -47,6 +53,7 @@ const MEAL = 80; // what a mess meal costs on an ID card
 const START_ITEM = 1, BAT = 2, REGISTER = 3, LOCATOR = 4, HUNGRY = 50;
 const BAT_STEP = STEPS.findIndex(s => s.item === BAT), LOCATOR_STEP = STEPS.findIndex(s => s.item === LOCATOR);
 const CAMERA_STEP = STEPS.findIndex(s => s.act === 'Turn the cameras off'), CRAFT_STEP = STEPS.findIndex(s => s.craft);
+const PARTS_STEP = STEPS.findIndex(s => s.item === 72), PLANT_STEP = STEPS.findIndex(s => s.item === 73);
 const PART_NAMES = { battery: ['battery', 'batteries'], circuit: ['circuit', 'circuits'] };
 const HUNGER = ['YOUR HEALTH IS LOW', 'You need to eat something to regain health.\n\nFind a place to eat nearby.\n\nVindhya Canteen is heavily guarded. CIE Cafe is easier to clear and reach.'];
 const OPENS = 14, DEADLINE = 18; // you land at 2 PM, lunch is on until half past, and the locator has to be yours before dark (the sun sets at a quarter to 6)
@@ -114,6 +121,16 @@ export function createStory({ scene, player, M, TH, message, showCards, hunted, 
     for (const z of [-0.22, 0.22]) parts.push(box(0.575, 0.035, 0.035, '#1d232c', 0, 1.32, z));
     parts.push(box(0.6, 0.09, 0.5, '#1d232c', 0, 0.8), box(0.42, 0.02, 0.34, '#53e0ff', 0, 0.855));
     return parts;
+  };
+  // a bench in the Electronics Lab with the makings of a jammer on it
+  PROPS[72] = () => {
+    const parts = [box(1, 0.06, 0.6, '#6b4a2f', 0, 0.72)];
+    for (const x of [-0.44, 0.44]) for (const z of [-0.24, 0.24]) parts.push(box(0.06, 0.69, 0.06, '#2b3440', x, 0.345, z));
+    const makings = new THREE.Group(); makings.name = 'makings'; makings.position.y = 0.75;
+    const unit = itemModel('jammer'); unit.scale.setScalar(0.7); unit.getObjectByName('mast').rotation.z = Math.PI / 2; unit.position.x = 0.1;
+    const coil = itemModel('wire'); coil.position.set(-0.3, 0, 0.1);
+    makings.add(unit, coil);
+    return [...parts, makings];
   };
   const register = createRegister(M);
   // wire left about the labs, to be found: those in dustbins are had by searching the bin beside them
@@ -185,6 +202,7 @@ export function createStory({ scene, player, M, TH, message, showCards, hunted, 
     if (at) { beacon.position.set(at.x, 1.3, -at.y); beacon.userData.level = at.h; delete beacon.userData.top; }
     const bat = props.get(BAT); if (bat) bat.visible = state.step <= BAT_STEP;
     const gadget = props.get(4); if (gadget) gadget.visible = state.step <= LOCATOR_STEP;
+    const makings = props.get(72)?.getObjectByName('makings'); if (makings) makings.visible = state.step <= PARTS_STEP;
     halo.visible = !!(at && s.act && props.has(s.item));
     if (halo.visible) { halo.position.set(at.x, 0, -at.y); halo.userData.level = at.h; delete halo.userData.top; }
   }
@@ -303,6 +321,9 @@ export function createStory({ scene, player, M, TH, message, showCards, hunted, 
     start, goal,
     get camerasOff() { return state.step > CAMERA_STEP; },
     get blaster() { return state.step > CRAFT_STEP; },
+    get jammerSpot() { return items.get(STEPS[PLANT_STEP].item); },
+    /** Where the jammer is, once it is planted. */
+    get jamming() { return state.step > PLANT_STEP ? items.get(STEPS[PLANT_STEP].item) : null; },
     set onScene(fn) { onScene = fn; },
     /** Where the 3D printer is, and what the blaster takes against what you carry. */
     get lab() { return items.get(STEPS[CRAFT_STEP].item); },
@@ -333,6 +354,7 @@ export function createStory({ scene, player, M, TH, message, showCards, hunted, 
       return [
         !state.coupon && { kind: 'coupon', name: 'Temporary mess coupon', find: 'Given to freshers. There is only one.', use: 'Use it at the Bakul Mess kiosk during meal hours.', usable: true },
         state.step > BAT_STEP && { kind: 'bat', name: 'Cricket bat', find: 'Lying about outdoors.', use: 'Left click to swing at bots.' },
+        state.step === PLANT_STEP && { kind: 'jammer', name: 'Jammer', find: 'From the Electronics Lab.', use: 'Plant it at Vindhya Canteen.' },
         state.step > CRAFT_STEP && { kind: 'blaster', name: 'Pulse blaster', find: 'Built in the 3D printing lab.', use: 'Left click to shoot. Scroll to switch weapons.' },
         state.step > LOCATOR_STEP && { kind: 'locator', name: 'Locator', find: 'At Blue Locus Robotics, in CIE.', use: 'Press L to see bots and key places.', usable: true },
         state.cards && { kind: 'card', name: 'Student ID cards', count: state.cards, note: `₹${state.money} to spend`, find: 'Break bots. They drop them.', use: 'Pay for food at a kiosk: press E.', usable: true },

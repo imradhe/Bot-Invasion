@@ -41,6 +41,7 @@ const SOUNDS = {
   printing: () => { const f = 160 + Math.random() * 260; tone('square', f, f * 1.15, 0.13, 0.022); },
   slot: () => { noise(0.05, 0.25, 2500); tone('triangle', 420, 900, 0.1, 0.09); },
   powerup: () => { tone('sawtooth', 90, 1400, 0.9, 0.07); tone('sine', 220, 1760, 1.1, 0.1); setTimeout(() => noise(0.4, 0.18, 5000), 850); },
+  jam: () => { tone('sine', 180, 1500, 0.55, 0.11); tone('square', 90, 45, 0.5, 0.05); },
   static: () => noise(0.6, 0.035, 5000),
   found: () => [660, 880, 1320].forEach((f, i) => setTimeout(() => tone('triangle', f, f, 0.16, 0.08), i * 130)),
   clear: () => [0, 1, 2].forEach(i => setTimeout(() => tone('triangle', 520 * (1 + i * 0.25), 520 * (1 + i * 0.25), 0.18, 0.09), i * 110)),

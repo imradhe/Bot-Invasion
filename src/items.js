@@ -171,7 +171,24 @@ function blaster() {
   return g;
 }
 
-const BUILD = { card, scrap, battery, circuit, bat, chit, wire, blaster };
+/** The jammer: a box of electronics with a mast that stands up out of it. */
+function jammer() {
+  const g = new THREE.Group();
+  const mat = (color, extra) => new THREE.MeshStandardMaterial({ color, roughness: 0.5, ...extra });
+  const olive = mat('#3d4a34'), dark = mat('#14181f'), steel = mat('#aab2bd', { metalness: 0.85, roughness: 0.3 }), glow = mat('#53e0ff', { emissive: '#53e0ff', emissiveIntensity: 1.4 });
+  const add = (parent, geometry, material, x, y, z) => { const m = new THREE.Mesh(geometry, material); m.position.set(x, y, z); parent.add(m); return m; };
+  add(g, new THREE.BoxGeometry(0.5, 0.28, 0.34), olive, 0, 0.14, 0);
+  add(g, new THREE.BoxGeometry(0.42, 0.02, 0.26), dark, 0, 0.29, 0);
+  for (let i = 0; i < 4; i++) add(g, new THREE.BoxGeometry(0.04, 0.04, 0.012), glow, -0.15 + i * 0.1, 0.17, 0.176);
+  for (const x of [-0.24, 0.24]) add(g, new THREE.BoxGeometry(0.05, 0.31, 0.37), dark, x, 0.15, 0);
+  const mast = new THREE.Group(); mast.name = 'mast'; mast.position.y = 0.3; g.add(mast);
+  add(mast, new THREE.CylinderGeometry(0.018, 0.025, 1.2, 10), steel, 0, 0.6, 0);
+  for (const [y, r] of [[0.75, 0.16], [0.95, 0.12], [1.12, 0.08]]) add(mast, new THREE.TorusGeometry(r, 0.008, 8, 24).rotateX(Math.PI / 2), steel, 0, y, 0);
+  add(mast, new THREE.SphereGeometry(0.035, 12, 10), glow, 0, 1.23, 0);
+  return g;
+}
+
+const BUILD = { jammer, card, scrap, battery, circuit, bat, chit, wire, blaster };
 const made = {};
 /** A fresh copy of an item; geometry and materials are shared between copies. */
 export function itemModel(kind) { return (made[kind] ||= BUILD[kind]()).clone(true); }

@@ -24,6 +24,7 @@ const GUARD = [...SQUAD, 'blue', 'red'];    // the canteens get a second blue an
 // where each member walks, as [metres to the side, metres behind the squad's middle]
 const PLACES = [[-1.2, 0], [0, 1.2], [1.2, 0], [-1.2, 2.8], [1.2, 2.8]];
 export const SIGHT = 18; // how far a patrol sees ahead
+export const JAMS = 90; // metres the jammer reaches: the whole of Research Street from the canteen
 export const GAP = 37;   // closest two squads' beats may come: more than twice SIGHT, so only one is set off at a time
 const PACE = 1.6, BEAT = 22, SHORTEST = 8, GIVE_UP = 60;
 
@@ -298,6 +299,14 @@ export function createCombat(scene, player) {
   // missing by then, from whatever squads, sets out as one convoy. What the warehouse cannot supply waits for the next.
   let factory = null, cleared = () => false, due = REBUILD, release = 0;
   const convoy = []; // [squad, member], taken out of stock and not yet through the door
+  // a jammer keeps the call for replacements from getting out of the streets around it
+  let jam = null;
+  const jammed = q => {
+    if (!jam) return false;
+    const post = q.posts?.[0];
+    const at = q.radius ? q.centre : post ? { x: (post.from.x + post.to.x) / 2, y: (post.from.y + post.to.y) / 2 } : q.points[q.points.length >> 1];
+    return distance(at, jam) < JAMS;
+  };
   function dispatch(dt) {
     if (!factory) return;
     if (convoy.length) { // they leave in pairs, close behind one another
@@ -308,7 +317,7 @@ export function createCombat(scene, player) {
     }
     const missing = [];
     for (const q of squads) {
-      if (q.indoor) continue; // indoors, broken is broken
+      if (q.indoor || jammed(q)) continue; // indoors, broken is broken; jammed, no call gets out
       const here = new Set();
       for (const b of bots) if (b.squad === q && b.state !== 'dead') here.add(b.n);
       if (!here.size) { q.s = q.start; q.way = q.startWay; q.offset = { x: 0, y: 0 }; q.goal = null; } // a whole squad starts its beat afresh
@@ -695,6 +704,7 @@ export function createCombat(scene, player) {
     set frozen(on) { frozen = on; },
     set pace(n) { pace = n; },
     set armour(on) { armour = on; },
+    set jam(spot) { if (spot && !jam) { jam = spot; for (let i = convoy.length - 1; i >= 0; i--) if (jammed(convoy[i][0])) convoy.splice(i, 1); } jam = spot; },
     set joined(on) { joined = on; if (!on) dismiss(); },
     bots, squads, gun, update, attack, reset, alarm,
     get streets() { return squadsOnStreets; },

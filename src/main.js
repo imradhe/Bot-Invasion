@@ -3,7 +3,7 @@ import { camH } from '../vendor/iiith3d/terrain.js';
 import { BOUNDS, blocked, outside, floorAt, buildWorld, lineBlocked, label, addSolid, flightBlocked, ceilingAt } from './world.js';
 import { makeActor } from './character.js';
 import { createWeather } from './weather.js';
-import { createCombat, ARSENAL, SIGHT } from './combat.js';
+import { createCombat, ARSENAL, SIGHT, JAMS } from './combat.js';
 import { createDayNight } from './daynight.js';
 import { sound, unlockAudio, setLevel, rocket } from './audio.js';
 import { CODES, createCheats } from './cheats.js';
@@ -20,6 +20,7 @@ import { furnishPrintLab } from './printlab.js';
 import { createLocator } from './locator.js';
 import { createBlackout } from './blackout.js';
 import { createForge } from './forge.js';
+import { createJammer } from './jammer.js';
 import { nearestFree, forget } from './nav.js';
 import { roadKey } from './access.js';
 import { createStory } from './story.js';
@@ -403,6 +404,13 @@ function drawMap() {
       g.lineWidth = 3; g.strokeStyle = '#000'; g.strokeText(k.name, x, y); g.fillStyle = '#fff'; g.fillText(k.name, x, y); g.lineWidth = 1;
     }
   }
+  const jam = story.jamming;
+  if (jam) { // the ground the jammer covers
+    g.save(); g.setLineDash([10, 6]); g.lineWidth = 4; g.strokeStyle = '#53e0ff'; g.fillStyle = '#53e0ff30';
+    g.beginPath(); g.arc(sx(jam.x), sy(jam.y), JAMS * zoom, 0, 7); g.fill(); g.stroke(); g.restore();
+    dot(jam, '#53e0ff', 6);
+    g.font = '800 13px system-ui'; g.textAlign = 'center'; g.lineWidth = 4; g.strokeStyle = '#000'; g.strokeText('JAMMED', sx(jam.x), sy(jam.y) + JAMS * zoom - 6); g.fillStyle = '#53e0ff'; g.fillText('JAMMED', sx(jam.x), sy(jam.y) + JAMS * zoom - 6); g.lineWidth = 1;
+  }
   const at = story.blip();
   if (at) dot(at, '#ffd23f', 8);
   dot(player, '#fff', 7);
@@ -508,6 +516,7 @@ function scene_() {
   if (cinema) return cinema.skip;
   if (blackout.phase === 'room') return blackout.skip;
   if (forge.active) return forge.skip;
+  if (jammer.active) return jammer.skip;
   if (meal.running) return meal.skip;
   if (locator.busy) return locator.skip;
   return story.playing ? story.skipScene : null;
@@ -661,6 +670,7 @@ function update(dt) {
   character.boots(thrust, dt); rocket(thrust);
   if (moved > 0.5 && !rolls && !player.air && !player.sneaking && player.roll <= 0 && (player.stride += moved * dt) > 1.3) { player.stride = 0; sound('step'); }
   combat.sightRange = SIGHT - clock.night * 6; // bots see less after dark
+  combat.jam = story.jamming;
   combat.update(dt, firing);
   if (!story.camerasOff && cctv.spot(dt)) message('A camera has seen you');
   story.update(dt);
@@ -966,7 +976,7 @@ if (!PLANNING) renderer.setAnimationLoop(now => {
   if (document.hidden || now - last < FRAME - 2) return;
   $('skip').hidden = !scene_() || !$('menu').hidden && !cinema;
   if (cinema) { cinema.update(Math.min(0.05, (now - last) / 1000) * speed()); last = now; return; }
-  if (!paused || locator.busy || locator.awarding || blackout.phase || forge.active) idle = 0; else if (++idle > 30) { last = now; return; }
+  if (!paused || locator.busy || locator.awarding || blackout.phase || forge.active || jammer.active) idle = 0; else if (++idle > 30) { last = now; return; }
   if (!paused && now - last < 250) pace(now - last); // a long gap is a hidden tab, not a slow machine
   const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000)); last = now;
   if (!paused) {
@@ -980,6 +990,7 @@ if (!PLANNING) renderer.setAnimationLoop(now => {
   story.film(paused ? 0 : dt * speed(), camera, character.object);
   blackout.update(dt * speed(), camera);
   forge.update(dt * speed(), camera);
+  jammer.update(paused && !jammer.active ? 0 : dt * speed(), camera);
   hud(now);
   if (!locator.awarding) render(dt); // the achievement has the screen to itself
   locator.draw(dt * speed());
@@ -996,6 +1007,12 @@ const forge = createForge({
   began() { paused = true; firing = aiming = false; Object.keys(keys).forEach(k => keys[k] = false); document.body.classList.add('watching'); },
   ended() { paused = false; document.body.classList.remove('watching'); },
 });
-story.onScene = (name, after) => name === 'forge' ? forge.start(after) : blackout.start();
+// planting the jammer
+const jammer = createJammer({
+  scene, TH, story, you: character.object,
+  began() { paused = true; firing = aiming = false; Object.keys(keys).forEach(k => keys[k] = false); document.body.classList.add('watching'); },
+  ended() { paused = false; document.body.classList.remove('watching'); },
+});
+story.onScene = (name, after) => name === 'forge' ? forge.start(after) : name === 'jammer' ? jammer.start(after) : blackout.start();
 // handle for checking the game from the browser console
 window.game = { get cinema() { return cinema; }, player, clock, combat, story, view, camera, locate: (x, y) => { walker.p.set(x, floorAt(x, y), -y); return where().n; } };
