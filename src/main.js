@@ -546,6 +546,7 @@ function update(dt) {
   combat.update(dt, firing);
   story.update(dt);
   serve(dt);
+  works.update(dt, player);
   if (landing && drop === null && (landing -= dt) <= 0) { landing = 0; sound('step'); story.begin(); }
   if (combat.gun.armed !== story.armed) arm();
 }
@@ -566,7 +567,8 @@ function clearance(pitch, distance) {
 }
 function follow(dt, snap) {
   const base = TH(player.x, -player.y) + (snap ? player.h : player.shown);
-  const distance = inside ? Math.min(view.distance, 3.4) : aiming ? view.distance * 0.6 : view.distance, pitch = inside ? Math.min(view.pitch, 0.4) : view.pitch;
+  const hall = works.inside(player); // the factory is tall: more room for the camera than a corridor
+  const distance = inside ? Math.min(view.distance, 3.4) : hall ? Math.min(view.distance, 6) : aiming ? view.distance * 0.6 : view.distance, pitch = inside ? Math.min(view.pitch, 0.4) : hall ? Math.min(view.pitch, 0.6) : view.pitch;
   look.set(player.x, base + 1.45, -player.y);
   const clear = clearance(pitch, distance);
   reach = snap || clear < reach ? clear : THREE.MathUtils.damp(reach, clear, 4, dt);
@@ -576,6 +578,7 @@ function follow(dt, snap) {
   camera.position.y += close * 0.4; look.y += close * 0.25;
   character.object.visible = reach * distance > 1.9; // otherwise your own head fills the screen
   if (inside) camera.position.y = Math.min(camera.position.y, base + 2.7);
+  else if (hall) camera.position.y = Math.min(camera.position.y, base + 5.5);
   camera.position.y = Math.max(camera.position.y, TH(camera.position.x, camera.position.z) + 0.3);
   look.y += 0.7; // keeps the crosshair above your head
   camera.lookAt(look);
@@ -708,7 +711,7 @@ function hud(now) {
   walker.p.set(player.x, player.h, -player.y); walker.yaw = player.facing + Math.PI;
   const here = where();
   inside = !!here.inside; placeName = here.n;
-  $('place').textContent = here.inside && here.d ? `${here.n} · ${here.d}` : here.n;
+  $('place').textContent = works.inside(player) ? 'Bot Works · Assembly line' : here.inside && here.d ? `${here.n} · ${here.d}` : here.n;
 }
 
 const combat = createCombat(scene, player);
@@ -729,7 +732,8 @@ const story = createStory({ scene, player, M, TH, message, showCards, bench,
   hunted: () => combat.bots.some(b => ['alert', 'chase', 'windup'].includes(b.state)) });
 combat.onDeath = story.drop;
 combat.cleared = story.cleared;
-combat.factory = createFactory({ scene, campus, TH });
+const works = createFactory({ scene, campus, TH });
+combat.factory = works;
 story.floorPlan(floorPlans({ floors: campus.fl, world: campus.w }, [{ key: 'vindhya', name: 'Vindhya', interior: true }])[1]);
 const canteens = M.places.canteens;
 const canteen = createCanteen({ canteens, player, story, message, clock: { get time() { return clock.time; } },

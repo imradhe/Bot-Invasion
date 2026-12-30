@@ -5,6 +5,9 @@ import { drawMark } from './logo.js';
 import { barred } from './nav.js';
 import { roadKey } from './access.js';
 import { SITE, GATE, siteRing } from './site.js';
+import { createAssembly, belts } from './assembly.js';
+
+const FLOOR = 3.16; // the factory floor, just above the highest ground on the plot
 
 const mat = (color, extra) => new THREE.MeshStandardMaterial({ color, roughness: 0.7, ...extra });
 const glow = color => new THREE.MeshBasicMaterial({ color });
@@ -31,15 +34,21 @@ export function createFactory({ scene, campus, TH }) {
   const wall = mat('#6d7681', { metalness: 0.45, roughness: 0.55 }), rib = mat('#565e69', { metalness: 0.5 }), dark = mat('#20242b'),
     roof = mat('#8a3a2e', { metalness: 0.35 }), steel = mat('#aab2bd', { metalness: 0.8, roughness: 0.35 }), yellow = mat('#f2c230');
 
-  box(w + 1, 1.6, d + 1, mat('#77746c'), 0, -0.6, 0); // the slab, deep enough to meet sloping ground
-  box(w, 7, d, wall, 0, 3.7, 0);
-  for (let z = -d / 2; z <= d / 2; z += 2) for (const x of [-w / 2, w / 2]) box(0.25, 7, 0.25, rib, x, 3.7, z);
+  box(w + 1, 1.6, d + 1, mat('#77746c', { emissive: '#77746c', emissiveIntensity: 0.2 }), 0, -0.8, 0); // the slab, deep enough to meet sloping ground
+  // hollow, with the gate open in the west wall
+  const inner = mat('#6d7681', { metalness: 0.3, emissive: '#3a414b' });
+  for (const z of [-d / 2 + 0.15, d / 2 - 0.15]) box(w, 7.2, 0.3, inner, 0, 3.6, z);
+  box(0.3, 7.2, d, inner, w / 2 - 0.15, 3.6, 0);
+  for (const z of [-1, 1]) box(0.3, 7.2, d / 2 - 3.5, inner, -w / 2 + 0.15, 3.6, z * (d / 4 + 1.75));
+  box(0.3, 2.4, 7, inner, -w / 2 + 0.15, 6, 0);
+  for (let z = -d / 2; z <= d / 2; z += 2) for (const x of [-w / 2, w / 2]) if (x > 0 || Math.abs(z) > 3.5) box(0.25, 7, 0.25, rib, x, 3.7, z);
   for (let x = -w / 2; x <= w / 2; x += 2.25) for (const z of [-d / 2, d / 2]) box(0.25, 7, 0.25, rib, x, 3.7, z);
   // a sawtooth roof, its glass facing north
   const tooth = new THREE.Shape([[-3.5, 0], [3.5, 0], [-3.5, 2.6]].map(p => new THREE.Vector2(...p)));
   for (let i = 0; i < 4; i++) {
     const z = -d / 2 + 3.5 + i * 7;
-    add(new THREE.ExtrudeGeometry(tooth, { depth: w, bevelEnabled: false }).rotateY(-Math.PI / 2), roof, w / 2, 7.2, z);
+    // no shadow from the roof: the daylight is let in
+    add(new THREE.ExtrudeGeometry(tooth, { depth: w, bevelEnabled: false }).rotateY(-Math.PI / 2), roof, w / 2, 7.2, z).castShadow = false;
     box(w - 1, 1.8, 0.1, glow('#ffb257'), 0, 8.3, z - 3.56);
   }
   for (const [z, h] of [[-9, 9], [-5, 7]]) { // chimneys
@@ -48,7 +57,6 @@ export function createFactory({ scene, campus, TH }) {
   }
   // the gate, on the road side
   const face = -w / 2 - 0.06;
-  box(0.1, 4.6, 7, dark, face, 2.5, 0);
   for (const z of [-3.75, 3.75]) {
     box(0.35, 4.9, 0.5, yellow, face - 0.1, 2.65, z);
     for (let y = 0.5; y < 5; y += 0.9) box(0.37, 0.4, 0.52, dark, face - 0.1, y, z);
@@ -56,22 +64,20 @@ export function createFactory({ scene, campus, TH }) {
   }
   box(0.5, 0.45, 8, steel, face - 0.1, 5.05, 0);
   box(0.12, 0.25, 6.6, glow('#ff7a3c'), face - 0.05, 4.55, 0);
-  // the line coming out of it, with shells waiting on it
-  box(1.6, 0.25, 2, dark, face - 0.7, 0.7, -2.2);
-  for (let k = 0; k < 4; k++) add(new THREE.CylinderGeometry(0.14, 0.14, 2.1, 12).rotateX(Math.PI / 2), steel, face - 0.15 - k * 0.38, 0.84, -2.2);
-  for (const [x, color] of [[-0.35, '#ffd21f'], [-1.15, '#2f7bff']]) {
-    box(0.45, 0.45, 0.6, mat(color), face + x, 1.22, -2.2);
-    box(0.34, 0.3, 0.4, mat('#d9dee5'), face + x, 1.6, -2.2);
-    box(0.04, 0.08, 0.26, glow('#ff3b30'), face + x - 0.18, 1.62, -2.2);
-  }
+  const line = createAssembly(group);
   const name = sign(9, 2.25); name.position.set(face - 0.08, 6.45, 0); name.rotation.y = -Math.PI / 2; group.add(name);
   for (const y of [1.6, 2.3]) box(w * 0.8, 0.25, 0.25, steel, 0, y, d / 2 + 0.3); // pipes
   for (const x of [-6, -2, 2, 6]) box(2.2, 1.1, 0.1, glow('#ffb257'), x, 4.8, d / 2 + 0.07);
 
-  group.position.set(SITE.x, TH(SITE.x, -SITE.y) + 0.05, -SITE.y);
+  group.position.set(SITE.x, FLOOR, -SITE.y);
   scene.add(group); group.userData.game = group.userData.moves = false; // it stands where it is built
   group.updateMatrixWorld(true);
-  campus.world.ring(siteRing(), -1, 7); // walls: they stop you, the bots, their bolts and their sight
+  // walls: they stop you, the bots, their bolts and their sight. The belt is only waist high.
+  const seg = (x0, z0, x1, z1, top = 7) => campus.world.seg(SITE.x + x0, -SITE.y + z0, SITE.x + x1, -SITE.y + z1, -1, top);
+  seg(-w / 2, -d / 2, w / 2, -d / 2); seg(w / 2, -d / 2, w / 2, d / 2); seg(w / 2, d / 2, -w / 2, d / 2);
+  seg(-w / 2, -d / 2, -w / 2, -3.5); seg(-w / 2, 3.5, -w / 2, d / 2);
+  for (const [x0, z0, x1, z1] of belts) for (const [a, b, c, e] of [[x0, z0, x1, z0], [x1, z0, x1, z1], [x1, z1, x0, z1], [x0, z1, x0, z0]]) seg(a, b, c, e, 1.1);
+  campus.world.surf([siteRing()], FLOOR, true);
 
   // ---------- the way from the gate to anywhere, along the roads ----------
   let nodes = null;
@@ -120,6 +126,10 @@ export function createFactory({ scene, campus, TH }) {
 
   return {
     gate: GATE,
+    /** Is this map position under the factory's roof? */
+    inside: p => Math.abs(p.x - SITE.x) < w / 2 && Math.abs(p.y - SITE.y) < d / 2,
+    /** The line runs while you are near enough to see it. */
+    update(dt, p) { if (Math.hypot(p.x - SITE.x, p.y - SITE.y) < 60) line.update(dt); },
     /** Points to walk through from the gate to `to`. */
     route(to) {
       nodes ||= survey();
