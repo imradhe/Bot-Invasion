@@ -6,7 +6,7 @@ import { makeActor } from './character.js';
 import { sound } from './audio.js';
 
 export const BATON = { label: 'Cricket bat', damage: 24, cooldown: 0.45, range: 2.3 };
-const REBUILD = 15; // seconds from a road squad being wiped out to its replacement leaving the factory
+const REBUILD = 5; // seconds from a road squad being wiped out to its replacement leaving the factory
 const KINDS = {
   yellow: { hp: 46,  speed: 5.4, walk: 1.8, height: 1.15, tint: '#ffd21f', damage: 10, reach: 1.6, windup: 0.28, rest: 0.6 },
   blue:   { hp: 72,  speed: 3.8, walk: 1.8, height: 1.45, tint: '#2f7bff', damage: 10, reach: 18,  windup: 0.55, rest: 1.0 },
@@ -184,7 +184,7 @@ const pointOn = (points, s) => {
   return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
 };
 
-const MARCH = 5.8; // metres a second on the way out from the factory
+const MARCH = 9, MARCH_TIME = 27; // on the way out from the factory: at least this many metres a second, and never longer than this many seconds
 
 export function createCombat(scene, player) {
   const bots = [], bolts = [], sparks = [], squads = [];
@@ -244,6 +244,7 @@ export function createCombat(scene, player) {
     const kind = squad.kinds[n], K = KINDS[kind], spot = place(squad, n);
     let home = barred(spot.x, spot.y, 0.45, squad.h) ? { x: spot.at.x, y: spot.at.y } : { x: spot.x, y: spot.y };
     const route = from ? factory.route(home) : null;
+    const rush = route ? Math.max(MARCH, route.reduce((sum, p, i) => sum + distance(i ? route[i - 1] : from, p), 0) / MARCH_TIME) : MARCH;
     if (from) home = from;
     const actor = makeActor('robot', K.height, K.tint);
     if (kind === 'blue') actor.hold('blaster');
@@ -254,7 +255,7 @@ export function createCombat(scene, player) {
     bar.visible = front.visible = false;
     scene.add(actor.object, ring, bar, front);
     for (const o of [actor.object, ring, bar, front]) o.userData.level = squad.h || 0;
-    bots.push({ id: squad.ids?.[n], indoor: !!squad.indoor, route, stuck: 0, kind, K, squad, n, h: squad.h || 0, ...home, actor, ring, back: bar, front, hp: K.hp, state: route ? 'march' : 'patrol', t: 0,
+    bots.push({ id: squad.ids?.[n], indoor: !!squad.indoor, route, rush, stuck: 0, kind, K, squad, n, h: squad.h || 0, ...home, actor, ring, back: bar, front, hp: K.hp, state: route ? 'march' : 'patrol', t: 0,
       facing: Math.random() * 6.28, path: [], repath: 0, cool: 0, stun: 0, push: { x: 0, y: 0 }, seen: null, cover: null, moving: 0 });
   }
   function spawnSquad(squad) {
@@ -262,7 +263,7 @@ export function createCombat(scene, player) {
     squad.kinds.forEach((_, n) => spawn(squad, n));
   }
   squads.forEach(q => q.startWay = q.way);
-  // a wiped out road squad is built again and walks out of the factory gate, two abreast
+  // a wiped out road squad is built again and marches out of the factory gate, two abreast
   let factory = null, cleared = () => false;
   function send(squad) {
     squad.s = squad.start; squad.way = squad.startWay; squad.wait = REBUILD; squad.offset = { x: 0, y: 0 }; squad.goal = null;
@@ -351,7 +352,7 @@ export function createCombat(scene, player) {
     } else if (b.state === 'march') {
       // on to the next point of the route; one it cannot reach is given up on
       if (distance(b, b.route[0]) < 1.5 || (b.stuck += dt) > 6) { b.route.shift(); b.stuck = 0; }
-      if (!b.route.length) { b.route = null; b.state = 'patrol'; } else go(b, b.route[0], MARCH, dt);
+      if (!b.route.length) { b.route = null; b.state = 'patrol'; } else go(b, b.route[0], b.rush, dt);
     } else if (b.state === 'chase') {
       const post = b.squad.posts?.[b.n], from = post ? post.from : b.squad.points[0], to = post ? post.to : b.squad.points.at(-1);
       const lost = b.route ? d > 30 : segmentDistance(b.x, b.y, from.x, from.y, to.x, to.y) > GIVE_UP + (b.squad.radius || 0);
@@ -402,7 +403,7 @@ export function createCombat(scene, player) {
     b.actor.shadow(on || distance(b, player) < 30);
     if (far) {
       if (b.route) { // still on its way: it gets there whether you are watching or not
-        const next = b.route[0], gap = distance(b, next), step = MARCH * dt;
+        const next = b.route[0], gap = distance(b, next), step = b.rush * dt;
         if (gap <= step) { b.x = next.x; b.y = next.y; b.route.shift(); if (!b.route.length) b.route = null; }
         else { b.x += (next.x - b.x) / gap * step; b.y += (next.y - b.y) / gap * step; }
         b.state = after(b);
