@@ -6,6 +6,7 @@ import { makeActor } from './character.js';
 import { sound } from './audio.js';
 
 export const BATON = { label: 'Cricket bat', damage: 24, cooldown: 0.45, range: 2.3 };
+const REBUILD = 15; // seconds from a road squad being wiped out to its replacement leaving the factory
 const KINDS = {
   yellow: { hp: 46,  speed: 5.4, walk: 1.8, height: 1.15, tint: '#ffd21f', damage: 10, reach: 1.6, windup: 0.28, rest: 0.6 },
   blue:   { hp: 72,  speed: 3.8, walk: 1.8, height: 1.45, tint: '#2f7bff', damage: 10, reach: 18,  windup: 0.55, rest: 1.0 },
@@ -183,7 +184,7 @@ const pointOn = (points, s) => {
   return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
 };
 
-const MARCH = 3.6; // metres a second on the way out from the factory
+const MARCH = 5.8; // metres a second on the way out from the factory
 
 export function createCombat(scene, player) {
   const bots = [], bolts = [], sparks = [], squads = [];
@@ -257,14 +258,14 @@ export function createCombat(scene, player) {
       facing: Math.random() * 6.28, path: [], repath: 0, cool: 0, stun: 0, push: { x: 0, y: 0 }, seen: null, cover: null, moving: 0 });
   }
   function spawnSquad(squad) {
-    squad.s = squad.start; squad.way = squad.startWay; squad.wait = 90; squad.offset = { x: 0, y: 0 }; squad.goal = null;
+    squad.s = squad.start; squad.way = squad.startWay; squad.wait = REBUILD; squad.offset = { x: 0, y: 0 }; squad.goal = null;
     squad.kinds.forEach((_, n) => spawn(squad, n));
   }
   squads.forEach(q => q.startWay = q.way);
   // a wiped out road squad is built again and walks out of the factory gate, two abreast
   let factory = null, cleared = () => false;
   function send(squad) {
-    squad.s = squad.start; squad.way = squad.startWay; squad.wait = 90; squad.offset = { x: 0, y: 0 }; squad.goal = null;
+    squad.s = squad.start; squad.way = squad.startWay; squad.wait = REBUILD; squad.offset = { x: 0, y: 0 }; squad.goal = null;
     squad.kinds.forEach((_, n) => spawn(squad, n, { x: factory.gate.x - Math.floor(n / 2) * 1.2, y: factory.gate.y + (n % 2 ? 0.7 : -0.7) }));
   }
   const after = b => b.route ? 'march' : 'patrol'; // what it goes back to once it loses you

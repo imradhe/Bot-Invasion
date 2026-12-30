@@ -89,6 +89,9 @@ export function createRegister(M) {
   return {
     book,
     get reading() { return reading; },
+    /** Still opening, and not yet showing what you came for. */
+    get playing() { return reading && t < FOUND; },
+    skip() { if (reading) t = Math.max(t, FOUND); },
     /** The floor plans arrive once the campus is built. */
     setFloor(data) { floor = data; drawPlan(0); },
     /** Start reading: `desk` is where the desk stands, in three's coordinates, and you read from your side of it. */

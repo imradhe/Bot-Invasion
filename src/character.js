@@ -1,5 +1,6 @@
 // Animated people and robots from Kenney's Mini Characters, with weapons in their right hand.
 import * as THREE from 'three';
+import { badge } from './logo.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
 import { itemModel } from './items.js';
@@ -50,6 +51,11 @@ export function makeActor(kind, height, tint, silhouette = false) {
     }
   }
   const object = new THREE.Group(); object.add(model);
+  if (kind === 'robot') { // every bot is stamped on the chest
+    const torso = model.getObjectByName('torso'), mark = badge(height * 0.09);
+    mark.position.set(0, height * 0.28, height * 0.182); object.add(mark);
+    if (torso) { object.updateMatrixWorld(true); torso.attach(mark); }
+  }
 
   const mixer = new THREE.AnimationMixer(model);
   const cache = new Map();

@@ -1,6 +1,7 @@
 // The CCTV room (B2-101): a wall of screens showing the campus live, and a desk to watch any camera from.
 // The cameras are the `cctv` items in map.js; each feed is the game's own scene drawn from there into a texture.
 import * as THREE from 'three';
+import { drawMark } from './logo.js';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { floorAt, lineBlocked, addSolid } from './world.js';
 import { CONTROL, roomGroup, chair } from './rooms.js';
@@ -108,8 +109,9 @@ export function createCCTV({ scene, M, renderer, campus, TH, player, you, combat
     }
     panel(2.0, 0.5, (g, w, h) => {
       g.fillStyle = '#0b1f3a'; g.fillRect(0, 0, w, h); g.strokeStyle = '#53e0ff'; g.lineWidth = 6; g.strokeRect(8, 8, w - 16, h - 16);
-      g.fillStyle = '#fff'; g.font = `800 ${h * 0.34}px system-ui`; g.textAlign = 'center'; g.fillText('CCTV CONTROL', w / 2, h * 0.5);
-      g.fillStyle = '#53e0ff'; g.font = `600 ${h * 0.2}px system-ui`; g.fillText('B2-101 · AUTHORISED STAFF ONLY', w / 2, h * 0.79);
+      drawMark(g, h * 0.5, h * 0.5, h * 0.34);
+      g.fillStyle = '#fff'; g.font = `800 ${h * 0.3}px system-ui`; g.textAlign = 'center'; g.fillText('CCTV CONTROL', w / 2 + h * 0.4, h * 0.5);
+      g.fillStyle = '#53e0ff'; g.font = `600 ${h * 0.2}px system-ui`; g.fillText('B2-101 · BLUE LOCUS ROBOTICS', w / 2 + h * 0.4, h * 0.79);
     }, 1.15, 2.5, S + 0.07);
 
     // the console: a long desk facing the video wall, with a wing turned in at each end

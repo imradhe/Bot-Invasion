@@ -14,7 +14,11 @@ import { nearestFree } from './nav.js';
 import { roadKey } from './access.js';
 import { createStory } from './story.js';
 import { createCanteen } from './canteen.js';
-import { ACTIONS, canon, reserved, keyName, keyText, boundTo, bind, resetKeys } from './keys.js';
+import { createKiosk } from './kiosk.js';
+import { createMessDoor } from './messdoor.js';
+import { createMeal } from './meal.js';
+import { createRoller } from './roller.js';
+import { ACTIONS, canon, reserved, keyName, keyText, write, boundTo, bind, resetKeys } from './keys.js';
 import { floorPlans } from './floors.js';
 import { createPrologue } from './prologue.js';
 
@@ -104,10 +108,10 @@ function show(title, text, button, bare, award) {
   if (award) { locator.award(award); $('menu').dataset.tag = award === 'locator' ? '★ ACHIEVEMENT UNLOCKED' : '★ FIRST FIND'; }
   // the title and pause screens have a menu; the story's cards only their one button
   $('menu').classList.toggle('bare', !!bare);
-  $('b-brief').hidden = $('b-saves').hidden = $('fresh').hidden = newGame; // nothing to tell before the prologue
+  $('b-inventory').hidden = $('b-brief').hidden = $('b-saves').hidden = $('fresh').hidden = newGame; // nothing to tell before the prologue
   paused = true; firing = aiming = false; Object.keys(keys).forEach(k => keys[k] = false);
   document.exitPointerLock?.();
-  $('title').textContent = heading = title; $('text').textContent = keyText(text); $('go').textContent = button; menuPage(null); $('menu').hidden = false; select($('go'));
+  $('title').textContent = heading = title; $('text').textContent = keyText(text); $('go').textContent = button; menuPage(null); $('menu').hidden = false; select($('go')); opened = performance.now();
 }
 const queue = []; // story cards still to be read
 // the pause menu's pages: the list of buttons, or one page with a way back
@@ -122,7 +126,7 @@ function menuPage(page) {
 // the menu by keyboard: up and down move the highlight, Enter presses it, Esc goes back
 const choices = () => [...$('menu').querySelectorAll('button, input')].filter(el => el.offsetParent !== null || el.type === 'radio' && el.checked && !$('settings').hidden)
   .filter(el => el.type !== 'radio' || el.checked);
-let picked = null;
+let picked = null, opened = 0;
 function select(el) {
   picked?.classList.remove('sel'); picked = el; if (!el) return;
   el.classList.add('sel'); el.scrollIntoView?.({ block: 'nearest' });
@@ -134,14 +138,19 @@ function menuKey(e) {
     if (!$('back').hidden) { menuPage(null); select($('go')); } else if (heading === 'Paused' || $('menu').classList.contains('bare')) $('go').click();
     return;
   }
-  const move = e.code === 'ArrowUp' || code === 'KeyW' ? -1 : e.code === 'ArrowDown' || code === 'KeyS' || e.code === 'Tab' ? 1 : 0;
+  // on a slider or the graphics choice, left and right change the value
+  const adjusting = picked?.type === 'range' || picked?.type === 'radio';
+  const sideways = !adjusting && (['ArrowLeft', 'ArrowRight'].includes(e.code) || code === 'KeyA' || code === 'KeyD');
+  const back = e.code === 'ArrowUp' || code === 'KeyW' || sideways && (e.code === 'ArrowLeft' || code === 'KeyA') || e.code === 'Tab' && e.shiftKey;
+  const move = back ? -1 : e.code === 'ArrowDown' || code === 'KeyS' || sideways || e.code === 'Tab' ? 1 : 0;
   if (move) {
     e.preventDefault();
     const all = choices(), i = all.indexOf(picked);
     return select(all[i < 0 ? 0 : (i + move + all.length) % all.length]);
   }
-  if ((e.code === 'Enter' || e.code === 'NumpadEnter') && !e.repeat) {
+  if (['Enter', 'NumpadEnter', 'Space'].includes(e.code)) {
     e.preventDefault();
+    if (e.repeat || performance.now() - opened < 500) return; // a jump pressed as a card comes up must not dismiss it
     if (!choices().includes(picked)) return select(choices()[0]);
     picked.click();
     if (!$('menu').hidden && !choices().includes(picked)) select($('back').hidden ? $('go') : choices()[0]);
@@ -171,10 +180,7 @@ $('reset-keys').onclick = () => { resetKeys(); rekey(); listKeys(); };
 listKeys(); rekey();
 for (const id in PAGES) $(`b-${id}`).onclick = () => { if (id === 'saves') listSaves(); if (id === 'brief') writeBrief(); menuPage(id); if (id === 'controls') listKeys(); select(choices()[0]); };
 function writeBrief() {
-  const { now, how, done, rules } = story.brief;
-  const list = (id, lines) => $(id).replaceChildren(...lines.map(text => Object.assign(document.createElement('li'), { textContent: keyText(text) })));
-  $('now').textContent = now; $('how').textContent = keyText(how);
-  list('done', done); $('done-part').hidden = !done.length; list('rules', rules);
+  $('brief').replaceChildren(...story.brief.map(line => write(document.createElement('li'), keyText(line))));
 }
 $('back').onclick = () => { menuPage(null); select($('go')); };
 function listSaves() {
@@ -191,7 +197,7 @@ function listSaves() {
     return b;
   }).reverse());
 }
-let timeUp = false; // it is past 3 PM and you have no locator
+let timeUp = false; // it is dark and you have no locator
 function showCards(cards) { // one already open: these wait their turn
   if (!$('menu').hidden) return queue.push(...cards);
   queue.push(...cards.slice(1)); show(cards[0].title, cards[0].text, cards[0].button, cards[0].bare, cards[0].award);
@@ -311,10 +317,12 @@ function closeLocator() {
 addEventListener('keydown', e => {
   if (waiting) { e.preventDefault(); return takeKey(e.code); }
   if ((e.code.startsWith('Arrow') || e.code === 'Space') && !e.target.matches?.('input')) e.preventDefault();
-  if (cinema) return e.code === 'Escape' ? cinema.skip() : undefined;
-  if (!$('menu').hidden) return menuKey(e);
+  if (cinema) return sceneKey(e, cinema.skip);
   const code = canon(e.code);
-  if (locator.busy) return e.code === 'Escape' ? (locator.stop(), closeLocator()) : undefined;
+  if (roller.open) return roller.key(e, code);
+  if (!$('menu').hidden) return menuKey(e);
+  const skip = scene_();
+  if (skip) return sceneKey(e, skip);
   const step = ['Equal', 'NumpadAdd'].includes(e.code) ? 1.25 : ['Minus', 'NumpadSubtract'].includes(e.code) ? 0.8 : 0;
   if (locating) return step ? zoomMap(step) : e.code === 'Escape' || code === 'KeyL' ? closeLocator() : undefined;
   if (canteen.open && e.code === 'Escape') return canteen.close();
@@ -323,8 +331,9 @@ addEventListener('keydown', e => {
   if (canteen.open) return canteen.key(code);
   if (paused || player.hp <= 0) return;
   if (story.reading) return ['KeyF', 'Enter', 'Space'].includes(code) && !e.repeat ? story.closeBook() : undefined;
-  if (code === 'KeyE' && !e.repeat) return canteen.prompt().includes('Bakul Mess') && story.needsCard() ? undefined : canteen.enter();
+  if (code === 'KeyE' && !e.repeat) return atMess() && story.kiosk() ? undefined : canteen.enter();
   if (code === 'KeyL') return openLocator();
+  if (code === 'KeyI' && !e.repeat) return openRoller();
   if (code === 'KeyF' && !e.repeat) {
     if (cctv.near()) return openCCTV();
     if (story.prompt()) { story.interact(); if (paused) return; } else doors.use(player);
@@ -339,8 +348,24 @@ addEventListener('keydown', e => {
   }
   keys[code] = true;
 });
-addEventListener('keyup', e => keys[canon(e.code)] = false);
-addEventListener('blur', () => { firing = aiming = false; Object.keys(keys).forEach(k => keys[k] = false); });
+addEventListener('keyup', e => { if (e.code === FASTER) fast = false; keys[canon(e.code)] = false; });
+// every cutscene: any key skips it, except the one that hurries it along while held
+const FASTER = 'KeyF';
+let fast = false;
+const speed = () => fast ? 4 : 1;
+/** How to skip the cutscene playing now, or null if none is. */
+function scene_() {
+  if (cinema) return cinema.skip;
+  if (meal.running) return meal.skip;
+  if (locator.busy) return locator.skip;
+  return story.playing ? story.skipScene : null;
+}
+function sceneKey(e, skip) {
+  if (e.code === FASTER) fast = true;
+  else if (!e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey) skip();
+}
+$('skip').onclick = () => { $('skip').blur(); scene_()?.(); };
+addEventListener('blur', () => { firing = aiming = fast = false; Object.keys(keys).forEach(k => keys[k] = false); });
 
 // ---------- mouse look: the pointer is captured while playing, Esc lets it go and pauses ----------
 const canvas = renderer.domElement;
@@ -411,6 +436,7 @@ function update(dt) {
   if (player.hp <= 0) {
     character.pose('die', { once: true }); character.update(dt); combat.update(dt, false); return;
   }
+  if (meal.running) { player.safe = -99; meal.update(dt * speed()); serve(dt); story.update(dt); return; } // nothing moves you but the meal
   player.safe += dt;
   if (story.reading) { // bent over the register: nothing moves you, and nothing else is going on
     character.pose('idle'); character.update(dt); story.update(dt); return;
@@ -460,6 +486,7 @@ function update(dt) {
   combat.sightRange = SIGHT - clock.night * 6; // bots see less after dark
   combat.update(dt, firing);
   story.update(dt);
+  serve(dt);
   if (landing && drop === null && (landing -= dt) <= 0) { landing = 0; sound('step'); showCards([story.intro]); }
   if (combat.gun.armed !== story.armed) arm();
 }
@@ -603,7 +630,7 @@ function hud(now) {
   $('radar').hidden = !story.locator; // no map until you have the locator
   radar();
   story.marker($('way'), camera);
-  $('prompt').textContent = keyText(story.prompt() || (cctv.near() ? 'F · Watch the cameras' : '') || canteen.prompt() || doors.prompt(player));
+  $('prompt').textContent = keyText((messDoor.at(player) ? story.messOpen ? 'Locked. Scan at the kiosk' : 'The mess is closed' : '') || story.prompt() || (cctv.near() ? 'Press F to watch the cameras' : '') || (atMess() && story.canAvail ? 'Press I to open your inventory and avail lunch' : canteen.prompt()) || doors.prompt(player));
   $('health').style.width = `${player.hp}%`;
   $('health').style.background = player.hp > 60 ? '#53c653' : player.hp > 30 ? '#ffb020' : '#ff3b30';
   $('health-text').textContent = Math.ceil(player.hp);
@@ -621,7 +648,7 @@ function hud(now) {
 
 const combat = createCombat(scene, player);
 const locator = createLocator(renderer);
-furnishOffice({ scene, campus, addSolid });
+const { bench } = furnishOffice({ scene, campus, addSolid });
 const doors = createDoors(scene, campus);
 const cctv = createCCTV({ scene, M, renderer, campus, TH, player, you: character.object, combat,
   // the campus map on the control room's wall
@@ -633,7 +660,7 @@ const cctv = createCCTV({ scene, M, renderer, campus, TH, player, you: character
     for (const b of combat.bots) if (b.state !== 'dead') { g.fillStyle = b.K.tint; g.beginPath(); g.arc(ox + (b.x - edge.x0) * k, oy + (edge.y1 - b.y) * k, b.kind === 'red' ? 5 : 3.5, 0, 7); g.fill(); }
     g.fillStyle = '#53e0ff'; g.font = '700 22px system-ui'; g.fillText('CAMPUS · LIVE', 14, 28);
   } });
-const story = createStory({ scene, player, M, TH, message, showCards,
+const story = createStory({ scene, player, M, TH, message, showCards, bench,
   hunted: () => combat.bots.some(b => ['alert', 'chase', 'windup'].includes(b.state)) });
 combat.onDeath = story.drop;
 combat.cleared = story.cleared;
@@ -643,14 +670,54 @@ const canteens = M.places.canteens;
 const canteen = createCanteen({ canteens, player, story, message, clock: { get time() { return clock.time; } },
   pause: () => { paused = true; firing = aiming = false; Object.keys(keys).forEach(k => keys[k] = false); document.exitPointerLock?.(); },
   resume: () => { paused = false; lock(); } });
-for (const c of canteens) {
-  const sign = label(c.n, '#8c2f23dd', c.in ? 280 : 110), post = new THREE.Group();
-  sign.position.y = c.in ? 2.3 : 4.4; post.add(sign); post.position.set(c.x, 0, -c.y); post.userData.level = c.h; scene.add(post);
-  if (c.in) { // an indoor cafe has no building of its own, so it gets a counter
-    const part = (w, h, d, color, y) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshStandardMaterial({ color, roughness: 0.7 })); m.position.y = y; post.add(m); };
-    part(1.5, 0.95, 0.55, '#6b4a2f', 0.48); part(1.6, 0.06, 0.65, '#d9cbb0', 0.98); part(0.25, 0.1, 0.18, '#c98a3d', 1.06);
-  }
+// the rolling inventory: from the game on I, or from the pause menu, and it goes back to whichever it was
+let fromMenu = false;
+const roller = createRoller({
+  list: () => story.holdings,
+  closed() {
+    if (fromMenu) { $('menu').hidden = false; return; }
+    paused = false; lock();
+  },
+  use(kind) {
+    if (fromMenu) $('go').click(); // back into the game first
+    if ((kind === 'coupon' || kind === 'card') && atMess()) haveLunch(kind);
+    else if (kind === 'coupon') message('Use it at the Bakul Mess');
+    else if (kind === 'locator') openLocator();
+    else if (kind === 'card') canteen.prompt() ? canteen.enter() : message('Use them at a canteen kiosk');
+  },
+});
+const atMess = () => canteen.prompt().includes('Bakul Mess');
+const meal = createMeal({ scene, character, player, camera, view, TH });
+function haveLunch(kind) {
+  const no = story.cannotDine(kind);
+  if (no) return message(no);
+  firing = aiming = false; document.body.classList.add('watching');
+  meal.start(() => { document.body.classList.remove('watching'); player.safe = -3; story.dine(kind); });
 }
+function openRoller(menu) {
+  fromMenu = !!menu; paused = true; firing = aiming = false; Object.keys(keys).forEach(k => keys[k] = false);
+  if (menu) $('menu').hidden = true;
+  document.exitPointerLock?.(); roller.show();
+}
+$('b-inventory').onclick = () => openRoller(true);
+const kiosks = canteens.map(c => {
+  const sign = label(c.n, '#8c2f23dd', c.in ? 280 : 110), post = new THREE.Group(), kiosk = createKiosk(c.n);
+  sign.position.y = c.in ? 3.1 : 4.4; post.add(sign, kiosk.group); post.position.set(c.x, 0, -c.y); post.userData.level = c.h; scene.add(post);
+  addSolid(c.x, c.y, 0.5);
+  return { c, kiosk };
+});
+function serve(dt) { // only the machines near enough to see are kept moving
+  const hour = clock.time * 24;
+  const clockText = h => `${Math.floor(h) % 12 || 12}:${String(Math.round(h % 1 * 60)).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;
+  for (const { c, kiosk } of kiosks) {
+    if (distance(c, player) >= 70) continue;
+    const open = !c.hours || c.hours.some(h => hour >= h.from && hour < h.to), next = c.hours && (c.hours.find(h => h.from > hour) || c.hours[0]);
+    const mess = c.n === 'Bakul Mess';
+    kiosk.update(dt, open, !mess ? 'SCAN ID CARD' : meal.running ? 'DOOR OPEN' : 'ID OR COUPON', next ? `opens ${clockText(next.from)}` : '');
+  }
+  messDoor.update(dt, player, meal.running && distance(player, meal.door) < 2.4);
+}
+const messDoor = createMessDoor(scene);
 const clock = createDayNight(scene, campus);
 // begin somewhere no patrol can see: the usual start, or the nearest open spot well away from every beat
 const quiet = p => combat.squads.every(q => q.points.every(o => distance(o, p) > 30));
@@ -687,21 +754,23 @@ const FRAME = 1000 / 60;
 let last = performance.now();
 if (!PLANNING) renderer.setAnimationLoop(now => {
   if (document.hidden || now - last < FRAME - 2) return;
-  if (cinema) { cinema.update(Math.min(0.05, (now - last) / 1000)); last = now; return; }
+  $('skip').hidden = !scene_() || !$('menu').hidden && !cinema;
+  if (cinema) { cinema.update(Math.min(0.05, (now - last) / 1000) * speed()); last = now; return; }
   if (!paused || locator.busy || locator.awarding) idle = 0; else if (++idle > 30) { last = now; return; }
   if (!paused && now - last < 250) pace(now - last); // a long gap is a hidden tab, not a slow machine
   const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000)); last = now;
   if (!paused) {
     update(dt); clock.update(dt, player); doors.update(dt, combat.bots);
     if (player.hp > 0 && drop === null && !story.reading && story.tick(clock.time * 24)) {
-      timeUp = true; show('TIME’S UP', 'It is 3 PM, and you still do not have the locator.', 'Try again', true);
+      timeUp = true; show('TIME’S UP', 'It is dark, and you still do not have the locator.', 'Try again', true);
     }
   }
   follow(dt);
-  story.film(paused ? 0 : dt, camera, character.object);
+  meal.film();
+  story.film(paused ? 0 : dt * speed(), camera, character.object);
   hud(now);
   if (!locator.awarding) render(dt); // the achievement has the screen to itself
-  locator.draw(dt);
+  locator.draw(dt * speed());
 });
 // handle for checking the game from the browser console
 window.game = { get cinema() { return cinema; }, player, clock, combat, story, view, camera, locate: (x, y) => { walker.p.set(x, floorAt(x, y), -y); return where().n; } };

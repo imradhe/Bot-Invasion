@@ -129,6 +129,8 @@ export function createLocator(renderer) {
       if (kind !== 'locator') trophy(kind).visible = true;
     },
     stop,
+    /** Done with the pocket: straight to what comes after. */
+    skip() { if (mode === 'take') t = 9; },
     /** Call each frame after the game is drawn; in the award it takes the whole screen. */
     draw(dt, exposure) {
       if (!mode) return;

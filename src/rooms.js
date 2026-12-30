@@ -149,5 +149,5 @@ export function furnishOffice({ scene, campus, addSolid }) {
   for (const u of [16.1, 18.6, 21.1]) for (const e of [-0.4, 0.4]) block(local(u, 0)[0] + e, north, 0.4);
   block(2.2, south, 0.45);
   /** Where on the campus the locator lies. */
-  return { bench: room.wp(...OFFICE.at) };
+  return { bench: { ...room.wp(...OFFICE.at), turn: group.rotation.y } };
 }

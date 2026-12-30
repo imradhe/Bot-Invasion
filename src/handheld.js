@@ -23,9 +23,9 @@ export function phoneScreen() {
   const WORDS = ['“Where are you?', 'Bots everywhere!', 'Run away.', 'Save yourself.', 'It’s Blue Locus', 'Robotics!”'];
   const draw = (state, s = 0) => {
     g.fillStyle = '#0d1421'; g.fillRect(0, 0, 540, 1116);
-    say('12:00', 40, 56, 34, '#fff', 700, 'left'); say('No service', 500, 56, 32, '#ff6b5e', 700, 'right');
+    say('13:00', 40, 56, 34, '#fff', 700, 'left'); say('No service', 500, 56, 32, '#ff6b5e', 700, 'right');
     if (state === 'locked') {
-      say('12:00', 270, 320, 170, '#fff', 300); say('Wednesday', 270, 385, 38, '#9fb0c8');
+      say('13:00', 270, 320, 170, '#fff', 300); say('Wednesday', 270, 385, 38, '#9fb0c8');
       g.fillStyle = '#1b2638'; g.fillRect(40, 500, 460, 150); g.fillRect(40, 670, 460, 150);
       say('⚠  No network', 270, 590, 44, '#ff6b5e', 700);
       say('1 missed call · 1 voicemail', 270, 760, 34, '#fff');

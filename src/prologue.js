@@ -13,8 +13,8 @@ const BROCHURE = 'assets/blue-locus/brochure.svg';
 /** Each shot: how long, the camera (from, to, looking at), the words, and what happens in it.
  *  The camera stays inside the room until it goes out of the window, so the room is always whole. */
 const SHOTS = [
-  { id: 'outside', d: 7, from: [3.6, 3.4, -9.2], to: [1.4, 2, -6.2], look: [0, 1.7, -2.2], text: 'IIIT Hyderabad. 12 noon.', chip: '12:00' },
-  { id: 'wake', d: 7, from: [1.6, 2.7, -1.7], to: [0.6, 2.4, -0.8], look: [-1.8, 0.6, 1.1], text: 'It is your first day.', chip: '12:00' },
+  { id: 'outside', d: 7, from: [3.6, 3.4, -9.2], to: [1.4, 2, -6.2], look: [0, 1.7, -2.2], text: 'IIIT Hyderabad. 1 PM.', chip: '13:00' },
+  { id: 'wake', d: 7, from: [1.6, 2.7, -1.7], to: [0.6, 2.4, -0.8], look: [-1.8, 0.6, 1.1], text: 'It is your first day.', chip: '13:00' },
   { id: 'fresher', d: 6.5, from: [0.8, 1.8, -1.2], to: [0.4, 1.7, -0.8], look: [-1.5, 0.95, 1], text: 'Yet you already overslept.' },
   { id: 'late', d: 7, from: [1.8, 2, -1.7], to: [1.5, 1.9, -1.4], look: [-0.9, 0.9, 1], text: 'You still have to finish the formal registration.' },
   { id: 'door', d: 8, from: [-2, 2.3, -1.8], to: [-1.6, 2.1, -1.4], look: [0.7, 1, 1.9], text: 'The door is locked from outside.' },
@@ -24,7 +24,7 @@ const SHOTS = [
   { id: 'brochure', d: 10, pov: 'brochure', from: [1.1, 1.65, -0.6], to: [1.1, 1.65, -0.6], look: [2.1, 0.8, -0.6], text: '…from a startup in CIE.' },
   { id: 'freak', d: 7, from: [-1.2, 2.1, 2], to: [-0.8, 1.95, 1.7], look: [0, 1.25, -2.2], text: 'The bot invasion has already begun. You freak out.' },
   { id: 'wait', d: 10, from: [1.8, 2, -1.7], to: [1.3, 1.85, -1.3], look: [-0.9, 0.9, 1], text: 'You wait for help. An hour goes by. Nobody comes.' },
-  { id: 'smash', d: 8.5, from: [2.15, 2.25, -0.5], to: [2.15, 2.05, -1.3], look: [-0.3, 0.9, -1], text: 'You grab the chair and break the window…', chip: '13:00' },
+  { id: 'smash', d: 8.5, from: [2.15, 2.25, -0.5], to: [2.15, 2.05, -1.3], look: [-0.3, 0.9, -1], text: 'You grab the chair and break the window…', chip: '14:00' },
   { id: 'jump', d: 5.5, from: [-3.4, 1.8, -5.6], to: [-3.9, 1.9, -6.2], look: [0, 1.2, -2.6], text: '…and jump outside.' },
 ];
 const TOTAL = SHOTS.reduce((s, q) => s + q.d, 0);
@@ -300,9 +300,9 @@ export function createPrologue(renderer, done) {
       shot = i; words.textContent = s.text; chip.textContent = s.chip || ''; chip.hidden = !s.chip;
       words.style.animation = 'none'; void words.offsetWidth; words.style.animation = ''; // fade each line in
     }
-    if (s.id === 'wait') { // five past twelve to five to one
+    if (s.id === 'wait') { // five past one to five to two
       const minute = Math.round(lerp(5, 55, clamp((u - 1.8) / 6.4)));
-      chip.textContent = `12:${String(minute).padStart(2, '0')}`; chip.hidden = false;
+      chip.textContent = `13:${String(minute).padStart(2, '0')}`; chip.hidden = false;
     }
     for (const [bone, q] of clean) bone.quaternion.copy(q);
     posed = null;
@@ -357,7 +357,6 @@ export function createPrologue(renderer, done) {
     scene.traverse(o => { if (o.isMesh && !o.isSkinnedMesh) o.geometry.dispose(); });
     done();
   }
-  ui.querySelector('button').onclick = finish;
   return {
     update, skip: finish,
     resize() { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); },

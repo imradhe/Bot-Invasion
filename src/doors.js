@@ -62,7 +62,7 @@ export function createDoors(scene, campus) {
   return {
     count: all.length,
     near: player => around(player.x, player.y, player.h, 1.6)[0] || null,
-    prompt(player) { const d = this.near(player); return d ? `F · ${d.shut ? 'Open' : 'Close'} the door` : ''; },
+    prompt(player) { const d = this.near(player); return d ? `Press F to ${d.shut ? 'open' : 'close'} the door` : ''; },
     /** Open or close the door beside you. False if there is none. */
     use(player) {
       const door = this.near(player);

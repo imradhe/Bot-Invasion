@@ -1,6 +1,7 @@
 // The bots' manufacturing unit, on the empty ground east of OBH. Every replacement bot walks out of its gate and takes the
 // roads to its post.
 import * as THREE from 'three';
+import { drawMark } from './logo.js';
 import { barred } from './nav.js';
 import { roadKey } from './access.js';
 import { SITE, GATE, siteRing } from './site.js';
@@ -14,8 +15,9 @@ function sign(width, height) {
   g.fillStyle = '#14181f'; g.fillRect(0, 0, 1024, 256);
   g.strokeStyle = '#ff3b30'; g.lineWidth = 14; g.strokeRect(14, 14, 996, 228);
   g.textAlign = 'center';
-  g.fillStyle = '#ff5a4d'; g.font = '900 120px system-ui'; g.fillText('BOT WORKS', 512, 142);
-  g.fillStyle = '#c9d2de'; g.font = '700 46px system-ui'; g.fillText('MANUFACTURING UNIT', 512, 212);
+  drawMark(g, 128, 128, 88);
+  g.fillStyle = '#ff5a4d'; g.font = '900 110px system-ui'; g.fillText('BOT WORKS', 600, 138);
+  g.fillStyle = '#c9d2de'; g.font = '700 46px system-ui'; g.fillText('BLUE LOCUS ROBOTICS', 600, 208);
   const map = new THREE.CanvasTexture(c); map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 8;
   return new THREE.Mesh(new THREE.PlaneGeometry(width, height), new THREE.MeshBasicMaterial({ map }));
 }

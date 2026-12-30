@@ -17,7 +17,7 @@ export function createCanteen({ canteens, player, story, message, clock, pause, 
   function draw() {
     const items = menu(at);
     panel.querySelector('h2').textContent = at.n;
-    panel.querySelector('p').textContent = `₹${story.money} on your ID cards · health ${Math.ceil(player.hp)}`;
+    panel.querySelector('p').textContent = (story.knowsCards ? `₹${story.money} on your ID cards · ` : 'You have no ID card · ') + `health ${Math.ceil(player.hp)}`;
     panel.querySelector('ol').replaceChildren(...items.map((item, i) => {
       const row = document.createElement('li'), button = document.createElement('button');
       button.textContent = `${i + 1}. ${item.name} · ` + (gone(item) ? 'sold out' : `₹${item.price} · +${HEALS[item.kind]} health`);
@@ -33,7 +33,7 @@ export function createCanteen({ canteens, player, story, message, clock, pause, 
     if (!item) return;
     if (gone(item)) return message('There is none left');
     if (player.hp >= 100) return message('You are not hungry');
-    if (!story.spend(item.price)) return message('Not enough money on your ID cards');
+    if (!story.spend(item.price)) return message(story.knowsCards ? 'Not enough money on your ID cards' : 'You cannot pay: you have no ID card');
     player.hp = Math.min(100, player.hp + HEALS[item.kind]);
     sound('step'); message(`${item.name}: health ${Math.ceil(player.hp)}`);
     story.ate(at.once ? `${at.n}: ${item.name}` : null);
@@ -43,7 +43,7 @@ export function createCanteen({ canteens, player, story, message, clock, pause, 
   panel.querySelector('.leave').onclick = close;
   return {
     get open() { return !!at; },
-    prompt: () => { const c = near(); return c ? `E · Eat at ${c.n}` : ''; },
+    prompt: () => { const c = near(); return c ? `Press E to eat at ${c.n}` : ''; },
     enter() { const c = near(); if (!c) return; at = c; pause(); panel.hidden = false; draw(); },
     close,
     /** A key pressed while the menu is up. */

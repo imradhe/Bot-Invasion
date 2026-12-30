@@ -8,62 +8,61 @@ import { createRegister } from './register.js';
 import { locatorModel } from './locator.js';
 import { itemModel } from './items.js';
 
-import { keyText } from './keys.js';
-const SAVE = 'rescue.story.v2'; // 2: the story now opens at the mess
+import { keyText, write } from './keys.js';
+const SAVE = 'rescue.story.v3'; // 2: the story now opens at the mess
 // each step: go to item `item`; with `act`, press F there, otherwise just arrive within `reach` metres.
 // `blip` steps show on the radar from the start: the rest you have to find, until the locator marks them.
 const STEPS = [
-  // you land hurt and hungry: the mess first, where it turns out that you need a card
-  { mission: 1, item: 'mess', blip: true, done: 'Found out the mess needs an ID card', todo: 'Get lunch at Bakul Mess', how: 'The counter is inside the mess, this side of the building. Walk up to it and press E.' }, // at the counter: see needsCard()
-  { mission: 1, item: 2, blip: true, act: 'Pick up the cricket bat', done: 'Picked up the cricket bat', todo: 'Pick up the cricket bat', how: 'It lies by a tree behind the mess. Press F to pick it up.',
+  // you land hurt and hungry: find somewhere to eat, which is where it turns out that you need a card
+  { mission: 1, item: 'mess', eat: true, done: 'Ate and got your strength back', brief: 'You lost health. Find a *mess* or a *canteen*, eat, and get it back.' },
+  { mission: 2, item: 2, blip: true, act: 'Pick up the cricket bat', done: 'Picked up the cricket bat', brief: 'Find *Blue Locus Robotics* in *CIE*. Get there before it gets *dark*.',
     card: ['Congrats! You found a weapon.', 'A cricket bat. Use it to fight off the bots.\nLeft click to swing. Press Q to dodge.', 'bat'] },
-  // break a squad for its cards, enough for one meal, then back to eat it
-  { mission: 1, money: 80, done: 'Collected enough ID cards', todo: 'Get ₹80 on ID cards', how: 'Break bots with the bat and walk over the cards they drop. A small squad is close by.', say: 'That is enough for a meal. Back to the mess.' },
-  { mission: 1, item: 'mess', eat: true, done: 'Had lunch at Bakul Mess', todo: 'Go back and have lunch', how: 'Press E at the mess counter. Lunch ends at 2:30 PM; after that, use any canteen.', blip: true },
-  { mission: 2, item: 3, reach: 9, done: 'Reached Blue Locus Robotics', todo: 'Find Blue Locus Robotics in CIE', how: 'The startup whose brochure you have. CIE is in the Vindhya block. Get there before 3 PM.', blip: true },
-  { mission: 2, item: 3, act: 'Read the register', done: 'Read the register', todo: 'Read the register', how: 'It shows where the office is. Press F.', blip: true,
+  { mission: 2, item: 3, reach: 9, done: 'Reached Blue Locus Robotics', brief: 'Find *Blue Locus Robotics* in *CIE*. Get there before it gets *dark*.', blip: true },
+  { mission: 2, item: 3, act: 'Read the register', done: 'Read the register', brief: 'Read the *register* to find the office.', blip: true,
     card: ['BLUE LOCUS ROBOTICS', 'Second floor, right here in CIE.'] },
-  { mission: 2, item: 4, act: 'Take the locator', done: 'Got the Locator', todo: 'Take the Locator', how: 'It is in the Blue Locus office. Press F. You have until 3 PM.', blip: true,
+  { mission: 2, item: 4, act: 'Take the locator', done: 'Got the Locator', brief: 'Take the *Locator* from the Blue Locus office on the second floor.', blip: true,
     card: ['Congrats! You got the Locator.', 'Built by Blue Locus Robotics.\nPress L to see every bot and key place. Next, the CCTV room: B2-101.', 'locator'] },
   // you have run all day on nothing: finished by eating, wherever you do it
-  { mission: 3, item: 70, eat: true, done: 'Ate and recovered', todo: 'Get something to eat', how: 'Your health is low. Any open canteen will do; CIE Cafe is the safest.' },
-  { mission: 4, item: 5, reach: 4, done: 'Reached the CCTV room', todo: 'Go to the CCTV room', how: 'Room B2-101. Press L and the Locator shows the way.',
+  { mission: 3, item: 70, eat: true, done: 'Ate and recovered', brief: 'Your health is low. Get *something to eat*. The *CIE Cafe* is the safest.' },
+  { mission: 4, item: 5, reach: 4, done: 'Reached the CCTV room', brief: 'Go to the *CCTV room*, B2-101. Press L to find it.',
     card: ['END OF STAGE 1', 'You are at the CCTV room. Press F at the desk to watch the cameras. The rest comes in the next stage.'] },
 ];
-const MISSIONS = { 1: 'Get lunch at Bakul Mess', 2: 'Find Blue Locus Robotics in CIE', 3: 'Get something to eat', 4: 'Turn off the cameras' };
+const MISSIONS = { 1: 'Find something to eat', 2: 'Find Blue Locus Robotics in CIE', 3: 'Get something to eat', 4: 'Turn off the cameras' };
 // hints come up one at a time, each only once
 const HINTS = {
-  move: 'Move with W A S D. Look around with the mouse.',
+  move: 'Press W A S D to move. Look around with the mouse.',
   sneak: 'Hold Shift to run. Press C to crouch and slip past bots.',
-  weapon: 'You won’t last long empty-handed. Look around for something to swing.',
   bat: 'Left click to swing. Press Q to dodge out of the way.',
-  cie: 'CIE is in the Vindhya block, on the far side of the campus. You will have to find your own way.',
   bots: 'A bot that spots you tells its squad. Yellow bots hit up close, blue ones shoot.',
   cards: 'Broken bots leave things behind. Walk over them to pick them up.',
-  hurt: 'Your health will not come back on its own. Eat at a canteen: walk up and press E. ID cards pay.',
+  hurt: 'Your health will not come back on its own. Eat at a canteen: walk up and press E.',
   locator: 'Press L to open the locator.',
+  inventory: 'Press I to open your inventory.',
 };
-const NO_CARD = ['No ID card', 'The mess serves only on ID cards, and you never got yours.\nThe bots carry them. A cricket bat is lying by a tree behind the mess.'];
+const COUPON = 'Avail lunch with temporary coupon.\n\nPress I to open your inventory.';
+const MEAL = 80; // what a mess meal costs on an ID card
 const START_ITEM = 1, BAT = 2, REGISTER = 3, LOCATOR = 4, HUNGRY = 50;
 const BAT_STEP = STEPS.findIndex(s => s.item === BAT), LOCATOR_STEP = STEPS.findIndex(s => s.item === LOCATOR);
-const HUNGER = ['YOUR HEALTH IS LOW', 'You need to eat something to regain health.\n\nFind a place to eat nearby with the ID cards you found.\n\nVindhya Canteen is heavily guarded. CIE Cafe is easier to clear and reach.'];
-const OPENS = 13, DEADLINE = 15; // you land at 1 PM, and the locator has to be yours by 3
+const HUNGER = ['YOUR HEALTH IS LOW', 'You need to eat something to regain health.\n\nFind a place to eat nearby.\n\nVindhya Canteen is heavily guarded. CIE Cafe is easier to clear and reach.'];
+const OPENS = 14, DEADLINE = 18; // you land at 2 PM, lunch is on until half past, and the locator has to be yours before dark (the sun sets at a quarter to 6)
 const LANDED_HP = 85; // what going through a window leaves you with
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 
-export function createStory({ scene, player, M, TH, message, showCards, hunted }) {
+export function createStory({ scene, player, M, TH, message, showCards, hunted, bench }) {
   const items = new Map((M.places.items || []).map(o => {
     const h = o.h || 0;
     let [x, y] = o.at;
     if (barred(x, y, 0.4, h)) ({ x, y } = nearestFree(x, y, 0.5, h) || { x, y });
     return [o.id, { x, y, h, label: o.label }];
   }));
+  // the locator lies in the middle of the office workbench, not pushed off it as something solid would be
+  if (bench && items.has(LOCATOR)) Object.assign(items.get(LOCATOR), bench);
   const mess = (M.places.canteens || []).find(c => c.n === 'Bakul Mess');
   if (mess) items.set('mess', { x: mess.x, y: mess.y, h: mess.h || 0 });
   const start = items.get(START_ITEM) || { ...M.places.start, h: 0 };
-  const fresh = () => ({ step: 0, x: start.x, y: start.y, h: 0, cards: 0, money: 0, parts: {}, sold: [], seen: [], unread: [], hinted: [], time: OPENS, hp: LANDED_HP, dead: [] });
+  const fresh = () => ({ step: 0, x: start.x, y: start.y, h: 0, cards: 0, money: 0, parts: {}, sold: [], seen: [], unread: [], hinted: [], time: OPENS, hp: LANDED_HP, dead: [], coupon: false });
   // a checkpoint is everything you had at that moment, and being knocked out (or reloading) takes you back to it
-  const KEPT = ['x', 'y', 'h', 'hp', 'time', 'cards', 'money', 'parts', 'sold'];
+  const KEPT = ['x', 'y', 'h', 'hp', 'time', 'cards', 'money', 'parts', 'sold', 'coupon'];
   const snapshot = from => JSON.parse(JSON.stringify(Object.fromEntries(KEPT.map(k => [k, from[k]]))));
   let state = fresh(), saved = false;
   function rewind() {
@@ -107,7 +106,7 @@ export function createStory({ scene, player, M, TH, message, showCards, hunted }
     const o = items.get(+id);
     if (!o) continue;
     const group = new THREE.Group(); group.add(...build());
-    group.position.set(o.x, 0, -o.y); group.userData.level = o.h; scene.add(group); props.set(+id, group);
+    group.position.set(o.x, 0, -o.y); group.rotation.y = o.turn || 0; group.userData.level = o.h; scene.add(group); props.set(+id, group);
   }
   // a column of light over wherever you are headed
   const beacon = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 2.6, 16, 1, true),
@@ -133,10 +132,19 @@ export function createStory({ scene, player, M, TH, message, showCards, hunted }
   }
 
   const step = () => STEPS[state.step];
+  const messOpen = () => !!mess?.hours?.some(h => state.time >= h.from && state.time < h.to);
+  // a new instruction is also said at the foot of the screen for a few seconds
+  let told = '', telling = 0;
+  function subtitle(dt) {
+    const el = document.getElementById('subtitle');
+    const line = step()?.brief || '';
+    if (told !== line) { told = line; write(el, keyText(line)); telling = 8; } // the same words are not said twice
+    el.hidden = (telling -= dt) <= 0;
+  }
   const goal = () => step() ? items.get(step().item) : null;
   function refresh() {
     const s = step(), at = goal();
-    document.getElementById('goal').innerHTML = s ? `<small>MISSION ${s.mission}${state.step <= LOCATOR_STEP ? ' · BEFORE 3 PM' : ''}</small>${MISSIONS[s.mission]}${s.money ? ` · ID cards ₹${state.money} of ₹${s.money}` : ''}` : '<small>STAGE 1 COMPLETE</small>More missions are on the way.';
+    document.getElementById('goal').innerHTML = s ? `<small>MISSION ${s.mission}${state.step <= LOCATOR_STEP ? ' · BEFORE DARK' : ''}</small>${MISSIONS[s.mission]}` : '<small>STAGE 1 COMPLETE</small>More missions are on the way.';
     const parts = Object.entries(state.parts).map(([kind, n]) => `${kind[0].toUpperCase()}${kind.slice(1)} ${n}`).join(' · ');
     document.getElementById('purse').textContent = [state.cards ? `${state.cards} ID cards · ₹${state.money}` : '', parts].filter(Boolean).join('\n');
     beacon.visible = !!at && state.step > LOCATOR_STEP; // only the locator points at things
@@ -158,11 +166,9 @@ export function createStory({ scene, player, M, TH, message, showCards, hunted }
     if (s.done) state.history.push(entry(s.done));
     save(); refresh(); sound('alert');
     const cards = [s.card, hungry && HUNGER].filter(Boolean);
-    if (s.say) message(s.say);
     if (cards.length) showCards(cards.map(([title, text, award]) => ({ title, text, button: 'Continue', bare: true, award })));
     else if (step().mission !== s.mission) message(`Mission ${step().mission}: ${MISSIONS[step().mission]}`);
     if (s.item === BAT) hint('bat', 'bots');
-    if (s.eat && s.mission === 1) hint('cie');
     if (s.item === LOCATOR) hint('locator');
     return at;
   }
@@ -226,29 +232,31 @@ export function createStory({ scene, player, M, TH, message, showCards, hunted }
     /** Where the radar may point: nowhere for things you are meant to find yourself. */
     blip: () => step() && (step().blip || state.step > LOCATOR_STEP) ? goal() : null,
     /** The first hints, once you are on your feet. */
-    begin: () => hint('move', 'sneak', 'weapon'),
+    begin: () => hint('move', 'sneak'),
     get saved() { return saved; },
     get checkpoint() { return { x: state.x, y: state.y, h: state.h, hp: state.hp }; },
     get armed() { return state.step > BAT_STEP; },
     get locator() { return state.step > LOCATOR_STEP; },
     refresh,
-    /** The game brief: what to do now, what is behind you, and the rules you have met so far. It grows as you go. */
-    get brief() {
-      const s = step();
-      return {
-        now: s ? s.todo : 'Stage 1 complete',
-        how: s ? s.how : 'More missions are on the way.',
-        done: state.history.slice(1).map(c => c.label),
-        rules: [
-          'Health does not come back on its own. Eat to get it back.',
-          state.step > BAT_STEP && 'A bot that sees you calls its squad. Press C to crouch and slip past.',
-          state.step > BAT_STEP && 'If you are knocked out, you return to your last checkpoint.',
-          state.step > LOCATOR_STEP && 'Broken indoor bots stay broken. Road squads are rebuilt at the factory near OBH.',
-        ].filter(Boolean),
-      };
+    /** The game brief: every instruction you have been given, the latest first. */
+    get brief() { return state.history.map(c => STEPS[c.step]?.brief || 'Stage 1 complete.').filter((line, i, all) => line !== all[i - 1]).reverse(); },
+    /** What you are carrying, for the inventory page. Nothing you have not got is listed, so nothing is given away. */
+    get holdings() {
+      const part = (kind, name, find, use) => state.parts[kind] && { kind, name, count: state.parts[kind], find, use };
+      return [
+        state.time < 14.5 && { kind: 'coupon', name: 'Temporary mess coupon', find: 'Given to freshers, for today’s lunch.', use: 'Use it at the Bakul Mess kiosk, as often as you like until 2:30 PM.', usable: true },
+        state.step > BAT_STEP && { kind: 'bat', name: 'Cricket bat', find: 'Lying about outdoors.', use: 'Left click to swing at bots.' },
+        state.step > LOCATOR_STEP && { kind: 'locator', name: 'Locator', find: 'At Blue Locus Robotics, in CIE.', use: 'Press L to see bots and key places.', usable: true },
+        state.cards && { kind: 'card', name: 'Student ID cards', count: state.cards, note: `₹${state.money} to spend`, find: 'Break bots. They drop them.', use: 'Pay for food at a kiosk: press E.', usable: true },
+        part('scrap', 'Scrap', 'Break any bot.', 'For building weapons in the 3D printing lab. Not open yet.'),
+        part('battery', 'Battery', 'Break bots. Blue and red ones drop the most.', 'Powers the weapons you build. Not open yet.'),
+        part('circuit', 'Circuit', 'Break blue and red bots.', 'For the strongest weapons. Not open yet.'),
+        { kind: 'brochure', name: 'Blue Locus brochure', find: 'Handed out by the startup in CIE.', use: 'It tells you who to look for: Blue Locus Robotics.' },
+        { kind: 'phone', name: 'Phone', find: 'Yours.', use: 'No network. It holds Karthik’s voice message.' },
+      ].filter(Boolean);
     },
     /** The card shown once the prologue has played. */
-    intro: { title: 'MISSION 1', text: 'Get lunch at Bakul Mess.', button: 'Start', bare: true },
+    intro: { title: 'MISSION 1', text: 'You lost health.\nFind a mess or a canteen to eat and get it back.', button: 'Start', bare: true },
     restart() { try { localStorage.removeItem(SAVE); } catch { /* nothing to clear */ } location.reload(); },
     /** The checkpoints reached, oldest first. */
     get checkpoints() { return state.history.map(c => ({ label: c.label, time: c.kept.time, hp: c.kept.hp })); },
@@ -258,15 +266,30 @@ export function createStory({ scene, player, M, TH, message, showCards, hunted }
       Object.assign(state, { step: c.step, kept: snapshot(c.kept), seen: [...c.seen], dead: [...c.dead], unread: [] });
       state.history.length = i + 1;
     },
-    /** At the mess counter with no card to show: say so, instead of opening the menu. */
-    needsCard() {
-      if (state.cards || (step()?.item !== 'mess' && !step()?.money && state.step !== BAT_STEP)) return false;
-      if (step().eat) return false;
-      if (step().item === 'mess') advance();
-      const [title, text] = NO_CARD;
-      showCards([{ title, text, button: 'Continue', bare: true }]);
+    /** At the mess kiosk: nothing is served until you pick what to scan from your inventory. */
+    kiosk() {
+      if (!messOpen()) return false;
+      if (!state.cards && !state.coupon) showCards([{ title: 'No ID card', text: keyText(COUPON), button: 'Continue', bare: true }]);
+      else message(keyText(state.cards || state.time < 14.5 ? 'Press I to choose your ID card or coupon' : 'You have no ID card'));
       return true;
     },
+    /** Why a meal cannot be had on the coupon or a card just now, or '' if it can. */
+    cannotDine(kind) {
+      if (!messOpen()) return 'The mess is closed';
+      return kind === 'card' && state.money < MEAL ? `A meal costs ₹${MEAL}` : '';
+    },
+    /** The meal is eaten: you are the better for it. The coupon is good for all of lunch; a card pays each time. */
+    dine(kind) {
+      if (kind === 'coupon') state.coupon = true; else state.money -= MEAL;
+      player.hp = Math.min(100, player.hp + 60);
+      message(`Lunch: health ${Math.ceil(player.hp)}`);
+      if (step()?.item === 'mess' || step()?.eat) advance(); else { save(); refresh(); }
+    },
+    get messOpen() { return messOpen(); },
+    /** Have you anything to scan for a meal that you could use one now? */
+    get canAvail() { return messOpen() && (state.time < 14.5 || state.money >= MEAL); },
+    /** Whether you have found out yet that bots carry ID cards: nothing says so before. */
+    get knowsCards() { return state.seen.includes('card'); },
     /** F pressed: use whatever is in reach. */
     interact() {
       // the bat can be had before you ever get to the mess
@@ -278,9 +301,11 @@ export function createStory({ scene, player, M, TH, message, showCards, hunted }
       register.open({ x: at.x, y: TH(at.x, -at.y) + floorAt(at.x, at.y, at.h), z: -at.y }, player);
       document.body.classList.add('watching');
     },
-    prompt: () => register.reading ? '' : state.step <= BAT_STEP && near(items.get(BAT), 2.4) ? 'F · Pick up the cricket bat' : items.get(REGISTER) && near(items.get(REGISTER), 2.4) ? 'F · Read the register'
-      : step()?.act && goal() && near(goal(), 2.4) ? `F · ${step().act}` : '',
+    prompt: () => register.reading ? '' : state.step <= BAT_STEP && near(items.get(BAT), 2.4) ? 'Press F to pick up the cricket bat' : items.get(REGISTER) && near(items.get(REGISTER), 2.4) ? 'Press F to read the register'
+      : step()?.act && goal() && near(goal(), 2.4) ? `Press F to ${step().act.toLowerCase()}` : '',
     get reading() { return register.reading; },
+    get playing() { return register.playing; },
+    skipScene: () => register.skip(),
     closeBook() { if (!register.close()) return; document.body.classList.remove('watching'); if (step()?.item === REGISTER && step().act) advance(); },
     /** While the book is open the camera looks down at it, and you are out of the way. */
     film(dt, camera, you) { if (register.film(dt, camera)) you.visible = false; },
@@ -294,15 +319,15 @@ export function createStory({ scene, player, M, TH, message, showCards, hunted }
     },
     /** The hour on the campus clock, as it was last saved. */
     get time() { return state.time; },
-    /** Keep the time, warn as 3 PM comes near, and say true once it has run out before you have the locator. */
+    /** Keep the time, warn as dusk comes near, and say true once it has run out before you have the locator. */
     tick(hour) {
       const was = state.time;
       state.time = hour;
       if (Math.floor(hour * 60) !== Math.floor(was * 60)) save(); // once a minute of campus time
       if (!step() || state.step > LOCATOR_STEP) return false;
       const lunch = step().mission === 1;
-      for (const [at, text] of [[14, lunch ? 'The mess closes at 2:30' : 'One hour left'], [14.5, lunch ? 'The mess has closed. Any canteen will do.' : 'Half an hour left'], [14 + 50 / 60, 'Ten minutes left']])
-        if (was < at && hour >= at) { message(text); sound('alert'); }
+      for (const [at, text] of [[14 + 20 / 60, lunch ? 'The mess closes at 2:30' : 'Ten minutes of lunch left'], [14.5, lunch && 'The mess has closed. Any canteen will do.'], [17, 'The sun is going down. One hour left.'], [17.5, 'Half an hour of light left'], [17 + 50 / 60, 'Ten minutes left']])
+        if (text && was < at && hour >= at) { message(text); sound('alert'); }
       document.getElementById('clock').classList.toggle('short', hour >= DEADLINE - 0.5);
       return hour >= DEADLINE;
     },
@@ -313,10 +338,10 @@ export function createStory({ scene, player, M, TH, message, showCards, hunted }
       document.getElementById('clock').classList.remove('short');
       save(); refresh();
     },
-    /** Out of time: the story again from 1 PM, with nothing, as it began. */
+    /** Out of time: the story again from 2 PM, with nothing, as it began. */
     retry() {
-      const { step, x, y, h, hp, time, cards, money, parts, sold } = fresh();
-      Object.assign(state, { step, x, y, h, hp, time, cards, money, parts, sold, unread: [], seen: [], dead: [] });
+      const { step, x, y, h, hp, time, cards, money, parts, sold, coupon } = fresh();
+      Object.assign(state, { step, x, y, h, hp, time, cards, money, parts, sold, coupon, unread: [], seen: [], dead: [] });
       state.kept = snapshot(state);
       state.history = [entry('Landed outside the window')];
       for (const c of loot.splice(0)) scene.remove(c.m);
@@ -331,9 +356,9 @@ export function createStory({ scene, player, M, TH, message, showCards, hunted }
       const beat = Math.sin(clock * 3); ring.scale.setScalar(1 + beat * 0.1); ring.material.opacity = 0.65 + beat * 0.25;
       if (player.hp > 0 && player.hp < 45) hint('hurt');
       tell(dt);
+      subtitle(dt);
       if (step() && !step().act && goal() && near(goal(), step().reach)) advance();
       pickUp(dt);
-      if (step()?.money && state.money >= step().money) advance();
       congratulate(dt);
     },
     /** Put the on-screen marker over the goal, pinned to the edge of the screen when it is out of view. */
