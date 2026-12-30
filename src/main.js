@@ -4,6 +4,7 @@ import { makeActor } from './character.js';
 import { createCombat, BATON, SIGHT } from './combat.js';
 import { createDayNight } from './daynight.js';
 import { sound, unlockAudio, setLevel } from './audio.js';
+import { createCheats } from './cheats.js';
 import { settings, settingsPanel } from './settings.js';
 import { createCCTV } from './cctv.js';
 import { createDoors } from './doors.js';
@@ -83,12 +84,35 @@ let drop = null; // the height being fallen to as you jump out of the window
 let aiming = false;
 
 player.hit = (amount, from) => {
+  if (cheats.on.health) return;
   if (player.hp <= 0 || player.roll > 0 || player.safe < 0 || Math.abs(player.h - (from?.h || 0)) > 1.8) return; // nothing reaches through a floor
   player.hp = Math.max(0, player.hp - amount); player.safe = 0; character.flash(); sound('hurt');
   $('hurt').style.opacity = 0.7; setTimeout(() => $('hurt').style.opacity = 0, 120);
   if (!player.hp) { firing = false; setTimeout(() => show('KNOCKED OUT', 'You wake up at your last checkpoint, with only what you had there.', 'Get back up'), 1200); }
 };
 const START = { x: 0, y: 0 };
+// ---------- cheats ----------
+let jumping = false; // the map is up to pick a place to land
+const cheats = createCheats({
+  closed() { paused = false; lock(); },
+  used(code, on) {
+    if (code === 'JUMP') { jumping = locating = true; $('menu').hidden = true; showMap(); $('locator').firstElementChild.textContent = 'JUMP · click where you want to land · scroll to zoom, drag to move · Esc to cancel'; return; }
+    paused = false; lock();
+    if (code === 'HEALTH' && on) player.hp = 100;
+    if (code === 'FLY' && !on) land(player.x, player.y, false);
+    message(`${code} ${on ? 'on' : 'off'}`);
+  },
+});
+function openCheats() {
+  paused = true; firing = aiming = false; Object.keys(keys).forEach(k => keys[k] = false);
+  document.exitPointerLock?.(); cheats.show();
+}
+/** Put you down at (x, y), moved out of any wall or closed building. From the air you fall; a jump sets you on the ground. */
+function land(x, y, jumped) {
+  if (outside(x, y, RADIUS)) { ({ x, y } = nearestFree(x, y, 0.6)); jumped = true; }
+  player.x = x; player.y = y; player.lift = 0; player.air = !jumped; player.guard = null;
+  if (jumped) Object.assign(player, { h: floorAt(x, y), shown: floorAt(x, y), top: undefined, wx: 0, wy: 0 });
+}
 function message(text) {
   $('message').textContent = text; clearTimeout(message.timer);
   message.timer = setTimeout(() => $('message').textContent = '', 3000);
@@ -309,12 +333,20 @@ addEventListener('wheel', e => { // only the full-screen locator zooms: the rada
   const box = $('locator-map').getBoundingClientRect();
   zoomMap(by, e.clientX - box.left - $('locator-map').clientLeft, e.clientY - box.top - $('locator-map').clientTop);
 }, { passive: false });
-$('locator-map').onpointerdown = e => $('locator-map').setPointerCapture(e.pointerId);
+let pressed = null;
+$('locator-map').onpointerdown = e => { $('locator-map').setPointerCapture(e.pointerId); pressed = [e.clientX, e.clientY]; };
+$('locator-map').onpointerup = e => { // a click, not a drag, picks the place to jump to
+  if (!jumping || !pressed || Math.hypot(e.clientX - pressed[0], e.clientY - pressed[1]) > 5) return;
+  const c = $('locator-map');
+  const x = chart.x + (e.offsetX - c.width / 2) / chart.scale, y = chart.y - (e.offsetY - c.height / 2) / chart.scale;
+  closeLocator(); land(x, y, true); aim(); follow(0, true); message('Jumped');
+};
 $('locator-map').onpointermove = e => { // drag to look around
   if (!(e.buttons & 1)) return;
   chart.x -= e.movementX / chart.scale; chart.y += e.movementY / chart.scale; drawMap();
 };
 function closeLocator() {
+  if (jumping) { jumping = false; rekey(); } // the locator's own heading again
   $('locator').hidden = true; locating = false; paused = false; lock();
 }
 
@@ -335,6 +367,7 @@ addEventListener('keydown', e => {
   if (canteen.open) return canteen.key(code);
   if (paused || player.hp <= 0) return;
   lock(); // should the mouse have got loose, any key takes it back
+  if ((code === 'KeyT' || code === 'Backquote') && !story.reading) { e.preventDefault(); return openCheats(); }
   if (story.reading) return ['KeyF', 'Enter', 'Space'].includes(code) && !e.repeat ? story.closeBook() : undefined;
   if (code === 'KeyE' && !e.repeat) return atMess() && story.kiosk() ? undefined : canteen.enter();
   if (code === 'KeyL') return openLocator();
@@ -343,7 +376,7 @@ addEventListener('keydown', e => {
     if (cctv.near()) return openCCTV();
     if (story.prompt()) { story.interact(); if (paused) return; } else doors.use(player);
   }
-  if (code === 'KeyC') { player.sneaking = !player.sneaking; message(player.sneaking ? 'Sneaking' : 'Standing'); }
+  if (code === 'KeyC' && !cheats.on.fly) { player.sneaking = !player.sneaking; message(player.sneaking ? 'Sneaking' : 'Standing'); }
   if (code === 'KeyV') view.distance = view.distance < 7 ? 8 : view.distance < 10 ? 12 : 5;
   if (code === 'KeyM') { settings.effects = !settings.effects; setLevel(); panel.show(); message(settings.effects ? 'Sound on' : 'Sound off'); }
   if (code === 'Space' && !e.repeat && !player.air && drop === null) { player.guard = byStairs() ? player.h : null; player.lift = 4.6; player.air = true; player.h += 0.05; }
@@ -405,6 +438,10 @@ function face() { player.facing = Math.PI - view.yaw; }
 // slide along walls as the reference's walker does, climbing steps and stairs
 function move(dx, dy) {
   if (drop !== null) return; // no steering through walls on the way down
+  if (cheats.on.fly) { // over walls and roofs, but not off the map
+    player.x = THREE.MathUtils.clamp(player.x + dx, edge.x0, edge.x1); player.y = THREE.MathUtils.clamp(player.y + dy, edge.y0, edge.y1);
+    return;
+  }
   const n = Math.ceil(Math.hypot(dx, dy) / 0.15) || 1;
   for (let i = 0; i < n; i++) {
     const q = { x: player.x + dx / n, z: -(player.y + dy / n) };
@@ -434,6 +471,11 @@ const byStairs = () => campus.world.stairs.some(s => {
 });
 // jumping and falling
 function gravity(dt) {
+  if (cheats.on.fly) {
+    player.air = true; player.lift = 0; drop = null;
+    player.h = THREE.MathUtils.clamp(player.h + (!!keys.Space - !!keys.KeyC) * 9 * dt, 0, 80);
+    return;
+  }
   if (drop !== null) { // straight down to the ground, past any roof or upper floor
     player.lift -= 13 * dt; player.h += player.lift * dt;
     if (player.h <= drop) { player.h = drop; player.lift = 0; player.air = false; drop = null; }
@@ -463,9 +505,9 @@ function update(dt) {
   const len = Math.hypot(dx, dy);
   const running = len > 0 && (keys.ShiftLeft || keys.ShiftRight) && player.stamina > 0;
   if (running) player.sneaking = false;
-  player.stamina = THREE.MathUtils.clamp(player.stamina + (running ? -0.16 : 0.16) * dt, 0, 1);
+  player.stamina = THREE.MathUtils.clamp(player.stamina + (running && !cheats.on.fast ? -0.16 : 0.16) * dt, 0, 1);
 
-  const target = len ? (running ? RUN : player.sneaking ? SNEAK : WALK) : 0;
+  const target = (len ? (running ? RUN : player.sneaking ? SNEAK : WALK) : 0) * (cheats.on.fly || cheats.on.fast ? 3 : 1);
   // build up and shed speed instead of starting, stopping and turning on the spot
   const ease = 1 - Math.exp(-dt * (len ? 11 : 15));
   player.wx += ((len ? dx / len : 0) * target - player.wx) * ease;
