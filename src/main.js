@@ -7,6 +7,7 @@ import { sound, unlockAudio, setLevel } from './audio.js';
 import { settings, settingsPanel } from './settings.js';
 import { createCCTV } from './cctv.js';
 import { createDoors } from './doors.js';
+import { createFactory } from './factory.js';
 import { furnishOffice } from './rooms.js';
 import { createLocator } from './locator.js';
 import { nearestFree } from './nav.js';
@@ -99,7 +100,7 @@ function openCCTV() {
 function show(title, text, button, bare, award) {
   cctv.close(false); locator.stop();
   $('menu').classList.toggle('award', !!award); document.body.classList.toggle('watching', !!award);
-  if (award) locator.award();
+  if (award) { locator.award(award); $('menu').dataset.tag = award === 'locator' ? '★ ACHIEVEMENT UNLOCKED' : '★ CONGRATS'; }
   panel.offer(!bare);
   paused = true; firing = aiming = false; Object.keys(keys).forEach(k => keys[k] = false);
   document.exitPointerLock?.();
@@ -127,6 +128,7 @@ $('go').onclick = () => {
     // a few seconds' grace, so you are not knocked out again while getting your bearings
     Object.assign(player, p, { stamina: 1, roll: 0, safe: -3, h, shown: h }); combat.reset(); aim(); follow(0, true);
   }
+  locator.stop(); document.body.classList.remove('watching');
   paused = false; $('menu').hidden = true; $('go').blur();
   lock();
 };
@@ -547,6 +549,8 @@ const cctv = createCCTV({ scene, M, renderer, campus, TH, player, you: character
 const story = createStory({ scene, player, M, TH, message, showCards,
   hunted: () => combat.bots.some(b => ['alert', 'chase', 'windup'].includes(b.state)) });
 combat.onDeath = story.drop;
+combat.cleared = story.cleared;
+combat.factory = createFactory({ scene, campus, TH });
 story.floorPlan(floorPlans({ floors: campus.fl, world: campus.w }, [{ key: 'vindhya', name: 'Vindhya', interior: true }])[1]);
 const canteens = M.places.canteens;
 const canteen = createCanteen({ canteens, player, story, message, clock: { get time() { return clock.time; } },

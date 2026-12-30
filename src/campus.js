@@ -1,6 +1,7 @@
 // GENERATED from github.com/jupist/iiith3d src/main.js: builds the reference campus exactly as it does, without its walking UI.
 import { clearRooms, placeDoors } from './rooms.js';
 import { slim } from './slim.js';
+import { siteRing } from './site.js';
 import { settings } from './settings.js';
 import * as THREE from 'three';
 import { makeMaterials, U, setAniso } from '../vendor/iiith3d/textures.js';
@@ -27,6 +28,8 @@ export async function buildCampus(R, scene, cam, progress = () => {}) {
   const wp = (id, u, v) => { const x = w.xf[id]; return [x.o[0] + u * x.r[0] + v * x.d[0], x.o[1] + u * x.r[1] + v * x.d[1]]; }, big = (id, f) => fl[id].floors[f].shape.reduce((a, s) => s[0].length > a.length ? s[0] : a, []).map(p => wp(id, ...p));
   w.solid = []; for (const id in fl) { fl[id].title = TT[id]; for (const s of fl[id].floors[0].shape) w.solid.push(s.map(r => r.map(p => wp(id, ...p)))); }
   w.trees = w.trees.filter(t => !w.solid.some(s => inRings(t[0], t[1], s)));
+  // the bot factory's plot: no trees or grass on it
+  w.trees = w.trees.filter(t => !inPoly(t[0], t[1], siteRing(3)) && !(t[0] > -288 && t[0] < -268 && Math.abs(t[1] + 24) < 11)); /* and a clear front, up to the road */ (w.hard ||= []).push(siteRing(1));
   const extra = { night: [], tick: [], plants: [], chairs: [], seats: [], water: [], vshape: [big('vindhya', 0)], hshape: [big('himalaya', 0)] };
   { // footbridge between the first floors: shoot a ray across Research Street
     const vx = w.xf.vindhya, H1 = [big('himalaya', 1)], V1 = [big('vindhya', 1)], at = s => wp('himalaya', -92.3, 2.4 + s); let a = 0, b; for (; a < 60 && inRings(...at(a), H1); a += .05); for (b = a + 2; b < 90 && !inRings(...at(b), V1); b += .05); extra.bridge = [a, b]; const p = at(b), dx = p[0] - vx.o[0], dn = p[1] - vx.o[1]; fl.himalaya.entry.push([-92.3, 2.4 + a, 3.4, 1], ...ROUND_GAPS); fl.vindhya.entry.push([dx * vx.r[0] + dn * vx.r[1], dx * vx.d[0] + dn * vx.d[1], 2.6, 1]); }

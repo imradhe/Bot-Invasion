@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { povHands } from './handheld.js';
+import { itemModel } from './items.js';
 import { sound } from './audio.js';
 
 const canvasTexture = (w, h) => {
@@ -64,6 +65,18 @@ export function createLocator(renderer) {
   const device = locatorModel();
   const holding = povHands(0.23, [-1]);
   const rig = new THREE.Group(); rig.add(device.group, holding); scene.add(rig);
+  // anything else being shown off, each brought to the same size about its own middle
+  const shown = {};
+  function trophy(kind) {
+    if (!shown[kind]) {
+      const model = itemModel(kind), box = new THREE.Box3().setFromObject(model), size = box.getSize(new THREE.Vector3()), mid = box.getCenter(new THREE.Vector3());
+      const k = (kind === 'bat' ? 0.52 : 0.34) / Math.max(size.x, size.y);
+      model.scale.setScalar(k); model.position.copy(mid).multiplyScalar(-k);
+      const holder = new THREE.Group(); holder.add(model); if (kind === 'bat') { holder.rotation.z = 0.6; holder.position.y = 0.05; }
+      shown[kind] = new THREE.Group(); shown[kind].add(holder); rig.add(shown[kind]);
+    }
+    return shown[kind];
+  }
   // the other hand, one finger out
   const skin = new THREE.MeshStandardMaterial({ color: '#8a4b36', roughness: 0.8 }), sleeve = new THREE.MeshStandardMaterial({ color: '#3fae6a', roughness: 0.8 });
   const finger = new THREE.Group(); scene.add(finger);
@@ -107,9 +120,14 @@ export function createLocator(renderer) {
     get busy() { return mode === 'take'; },
     get awarding() { return mode === 'award'; },
     /** Out of the pocket and switched on; `then` is called when it is ready to read. */
-    take(then) { mode = 'take'; t = 0; done = then; clicked = false; finger.visible = true; halo.visible = false; scene.background = null; sound('step'); },
+    take(then) { for (const m of Object.values(shown)) m.visible = false; device.group.visible = true; mode = 'take'; t = 0; done = then; clicked = false; finger.visible = true; halo.visible = false; scene.background = null; sound('step'); },
     /** Held up and turning, for as long as the achievement is on screen. */
-    award() { mode = 'award'; t = 0; finger.visible = false; holding.visible = false; halo.visible = true; scene.background = sky; sound('clear'); },
+    award(kind = 'locator') {
+      mode = 'award'; t = 0; finger.visible = false; holding.visible = false; halo.visible = true; scene.background = sky; sound('clear');
+      for (const m of Object.values(shown)) m.visible = false;
+      device.group.visible = kind === 'locator';
+      if (kind !== 'locator') trophy(kind).visible = true;
+    },
     stop,
     /** Call each frame after the game is drawn; in the award it takes the whole screen. */
     draw(dt, exposure) {

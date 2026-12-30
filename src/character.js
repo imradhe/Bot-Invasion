@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
+import { itemModel } from './items.js';
 
 const dir = 'assets/characters/';
 const loader = new GLTFLoader();
@@ -15,13 +16,11 @@ const bat = new THREE.Group();
 {
   const size = new THREE.Box3().setFromObject(baton.scene).getSize(new THREE.Vector3());
   const axis = size.x > size.y && size.x > size.z ? 'x' : size.y > size.z ? 'y' : 'z';
-  const part = (length, width, thick, at, color) => {
-    const dims = axis === 'x' ? [length, width, thick] : axis === 'y' ? [width, length, thick] : [thick, width, length];
-    const m = new THREE.Mesh(new THREE.BoxGeometry(...dims), new THREE.MeshStandardMaterial({ color, roughness: 0.7 }));
-    m.position[axis] = at; bat.add(m);
-  };
-  part(0.14, 0.045, 0.045, 0.05, '#1f1f1f');
-  part(0.36, 0.11, 0.05, 0.3, '#d9b577');
+  const model = itemModel('bat');
+  model.scale.setScalar(0.56); model.position[axis] = -0.04;
+  if (axis === 'y') model.rotation.z = Math.PI / 2;
+  if (axis === 'z') model.rotation.y = -Math.PI / 2;
+  bat.add(model);
 }
 const WEAPONS = { blaster: blaster.scene, scatter, baton: baton.scene, bat };
 

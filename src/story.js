@@ -6,17 +6,19 @@ import { nearestFree, barred } from './nav.js';
 import { sound } from './audio.js';
 import { createRegister } from './register.js';
 import { locatorModel } from './locator.js';
+import { itemModel } from './items.js';
 
 const SAVE = 'rescue.story.v1';
 // each step: go to item `item`; with `act`, press F there, otherwise just arrive within `reach` metres.
 // `blip` steps show on the radar from the start: the rest you have to find, until the locator marks them.
 const STEPS = [
-  { mission: 1, item: 2, act: 'Pick up the cricket bat' },
+  { mission: 1, item: 2, act: 'Pick up the cricket bat',
+    card: ['Cricket bat', 'Left click to swing.', 'bat'] },
   { mission: 1, item: 3, reach: 9, blip: true },
   { mission: 1, item: 3, act: 'Read the register', blip: true,
     card: ['BLUE LOCUS ROBOTICS', 'Second floor, right here in CIE.'] },
   { mission: 1, item: 4, act: 'Take the locator', blip: true,
-    card: ['The Locator', 'Built by Blue Locus Robotics. Every bot, live, and the places that matter.\n\nPress L to take it out. It shows the CCTV room: B2-101.', true] },
+    card: ['The Locator', 'Press L. CCTV room: B2-101.', 'locator'] },
   // you have run all day on nothing: finished by eating, wherever you do it
   { mission: 2, item: 70, eat: true },
   { mission: 3, item: 5, reach: 4,
@@ -35,7 +37,7 @@ const HINTS = {
   hurt: 'Your health will not come back on its own. Eat at a canteen: walk up and press E. ID cards pay.',
   locator: 'Press L to open the locator.',
 };
-const START_ITEM = 1, REGISTER = 3, LOCATOR_STEP = 3, HUNGRY = 30;
+const START_ITEM = 1, REGISTER = 3, LOCATOR = 4, LOCATOR_STEP = 3, HUNGRY = 50;
 const HUNGER = ['YOUR HEALTH IS LOW', 'You need to eat something to regain health.\n\nFind a place to eat nearby with the ID cards you found.\n\nVindhya Canteen is heavily guarded. CIE Cafe is easier to clear and reach.'];
 const OPENS = 14, DEADLINE = 16; // the story starts at 2 PM, and the first mission has to be done by 4
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -48,7 +50,7 @@ export function createStory({ scene, player, M, TH, message, showCards, hunted }
     return [o.id, { x, y, h, label: o.label }];
   }));
   const start = items.get(START_ITEM) || { ...M.places.start, h: 0 };
-  const fresh = () => ({ step: 0, x: start.x, y: start.y, h: 0, cards: 0, money: 0, parts: {}, sold: [], seen: [], unread: [], hinted: [], time: OPENS, hp: 100 });
+  const fresh = () => ({ step: 0, x: start.x, y: start.y, h: 0, cards: 0, money: 0, parts: {}, sold: [], seen: [], unread: [], hinted: [], time: OPENS, hp: 100, dead: [] });
   // a checkpoint is everything you had at that moment, and being knocked out (or reloading) takes you back to it
   const KEPT = ['x', 'y', 'h', 'hp', 'time', 'cards', 'money', 'parts', 'sold'];
   const snapshot = from => JSON.parse(JSON.stringify(Object.fromEntries(KEPT.map(k => [k, from[k]]))));
@@ -70,11 +72,11 @@ export function createStory({ scene, player, M, TH, message, showCards, hunted }
   const solid = color => new THREE.MeshStandardMaterial({ color, roughness: 0.6 });
   const box = (w, h, d, color, x = 0, y = 0, z = 0) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), solid(color)); m.position.set(x, y, z); m.castShadow = true; return m; };
   const PROPS = {
-    // the bat is drawn larger than life, glowing a little, in a ring that pulses, so it is not lost on the road
+    // the bat is drawn larger than life, in a ring that pulses, so it is not lost on the road
     2: () => {
-      const blade = box(1.05, 0.11, 0.22, '#e8c27e', 0.2, 0.13), grip = box(0.52, 0.09, 0.09, '#c0261c', -0.58, 0.13);
-      for (const m of [blade, grip]) { m.material.emissive.copy(m.material.color); m.material.emissiveIntensity = 0.3; }
-      return [blade, grip];
+      const bat = itemModel('bat');
+      bat.rotation.x = -Math.PI / 2; bat.scale.setScalar(1.5); bat.position.set(-0.75, 0.13, 0);
+      return [bat];
     },
     3: () => [box(1, 0.9, 1, '#6b4a2f', 0, 0.45), register.book],
     // the locator on its charging dock, on the office workbench
@@ -133,8 +135,9 @@ export function createStory({ scene, player, M, TH, message, showCards, hunted }
   function advance() {
     const s = step(), at = goal();
     state.step++;
-    const hungry = state.step === LOCATOR_STEP + 1;
-    if (hungry) player.hp = Math.min(player.hp, HUNGRY);
+    // the errand to eat is only for someone who needs it; otherwise straight on to the cameras
+    let hungry = state.step === LOCATOR_STEP + 1;
+    if (hungry && player.hp >= HUNGRY) { hungry = false; state.step++; }
     // what you come back to if you are knocked out
     Object.assign(state, { x: player.x, y: player.y, h: player.h, hp: Math.max(1, Math.ceil(player.hp)) });
     state.kept = snapshot(state);
@@ -143,28 +146,18 @@ export function createStory({ scene, player, M, TH, message, showCards, hunted }
     if (cards.length) showCards(cards.map(([title, text, award]) => ({ title, text, button: 'Continue', bare: true, award })));
     else if (step().mission !== s.mission) message(`Mission ${step().mission}: ${MISSIONS[step().mission]}`);
     if (state.step === 1) hint('bat', 'cie', 'bots');
-    if (state.step === LOCATOR_STEP + 1) hint('locator');
+    if (s.item === LOCATOR) hint('locator');
     return at;
   }
   const near = (p, reach) => distance(player, p) < reach && Math.abs(player.h - p.h) < 1.5;
 
   // ---------- what bots leave behind: student ID cards and parts ----------
-  const lit = color => new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.35, roughness: 0.5 });
-  const shape = (geometry, color) => { const m = new THREE.Mesh(geometry, lit(color)); m.castShadow = true; return m; };
-  // how many of each a bot drops, the model, and what you are told the first time you get one
+  // how many of each a bot drops, and the few words said the first time you get one (the model is in items.js)
   const LOOT = {
-    card: { yellow: 1, blue: 2, red: 3,
-      model: () => [box(0.3, 0.03, 0.2, '#f4f7fb'), box(0.3, 0.035, 0.05, '#2f7bff', 0, 0, -0.06)],
-      first: ['ID card', 'The bots carry the ID cards of the students they captured.\n\nCampus canteens run on these cards. Each has some money left on it, which you can spend on food.'] },
-    scrap: { yellow: 1, blue: 1, red: 3,
-      model: () => [shape(new THREE.TetrahedronGeometry(0.17), '#c3ccd6')],
-      first: ['scrap', 'Bent metal from a broken bot.\n\nKeep it. Scrap is the body of the weapons you can make in the 3D printing lab.'] },
-    battery: { yellow: 0.5, blue: 1, red: 2,
-      model: () => [shape(new THREE.CylinderGeometry(0.08, 0.08, 0.28, 10), '#57e06b')],
-      first: ['battery', 'A bot’s power cell, still charged.\n\nThe weapons you make will need batteries to work.'] },
-    circuit: { yellow: 0, blue: 0.5, red: 2,
-      model: () => [shape(new THREE.BoxGeometry(0.28, 0.05, 0.28), '#4cc9ff')],
-      first: ['circuit', 'A board from inside a bot’s head, and the rarest part.\n\nThe stronger weapons need circuits, including the one that can break a wall.'] },
+    card: { yellow: 1, blue: 2, red: 3, first: ['Student ID card', 'Pays for food.'] },
+    scrap: { yellow: 1, blue: 1, red: 3, first: ['Scrap', 'Builds weapons.'] },
+    battery: { yellow: 0.5, blue: 1, red: 2, first: ['Battery', 'Powers weapons.'] },
+    circuit: { yellow: 0, blue: 0.5, red: 2, first: ['Circuit', 'For the strongest weapons.'] },
   };
   const loot = [];
   function drop(bot) {
@@ -173,10 +166,10 @@ export function createStory({ scene, player, M, TH, message, showCards, hunted }
       return Array(Math.floor(n) + (Math.random() < n % 1 ? 1 : 0)).fill(kind);
     });
     got.forEach((kind, i) => {
-      const m = new THREE.Group(); m.add(...LOOT[kind].model());
+      const m = itemModel(kind);
       const round = i / got.length * Math.PI * 2, spread = got.length > 1 ? 0.45 : 0;
       const x = bot.x + Math.cos(round) * spread, y = bot.y + Math.sin(round) * spread;
-      m.position.set(x, 0.16, -y); m.userData.level = bot.h; scene.add(m);
+      m.position.set(x, 0.24, -y); m.userData.level = bot.h; scene.add(m);
       loot.push({ kind, m, x, y, h: bot.h, value: 10 + 5 * Math.floor(Math.random() * 9) });
     });
   }
@@ -199,7 +192,7 @@ export function createStory({ scene, player, M, TH, message, showCards, hunted }
     if (!state.unread.length || calm < 1.5) return;
     const news = Object.keys(LOOT).filter(kind => state.unread.includes(kind)).map(kind => {
       const [name, text] = LOOT[kind].first;
-      return { title: `Congrats! You collected your first ${name}`, text, button: 'Continue', bare: true };
+      return { title: name, text, button: 'Continue', bare: true, award: kind };
     });
     state.unread = []; save();
     showCards(news);
@@ -207,7 +200,12 @@ export function createStory({ scene, player, M, TH, message, showCards, hunted }
 
   return {
     start, goal,
-    drop(bot) { drop(bot); hint('cards'); },
+    drop(bot) {
+      // indoors it stays broken, through knock-outs and reloads; only a new game brings it back
+      if (bot.indoor && !state.dead.includes(bot.id)) { state.dead.push(bot.id); save(); }
+      drop(bot); hint('cards');
+    },
+    cleared: id => state.dead.includes(id),
     /** Where the radar may point: nowhere for things you are meant to find yourself. */
     blip: () => step() && (step().blip || state.step > LOCATOR_STEP) ? goal() : null,
     /** The first hints, once you are on your feet. */
@@ -265,7 +263,7 @@ export function createStory({ scene, player, M, TH, message, showCards, hunted }
     /** Out of time: the first mission again from 2 PM, with nothing, as it began. */
     retry() {
       const { step, x, y, h, hp, time, cards, money, parts, sold } = fresh();
-      Object.assign(state, { step, x, y, h, hp, time, cards, money, parts, sold, unread: [], seen: [] });
+      Object.assign(state, { step, x, y, h, hp, time, cards, money, parts, sold, unread: [], seen: [], dead: [] });
       state.kept = snapshot(state);
       for (const c of loot.splice(0)) scene.remove(c.m);
       document.getElementById('clock').classList.remove('short');

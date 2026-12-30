@@ -75,7 +75,8 @@ function placedSquads(marks, squads) {
       return Array.from({ length: n + 1 }, (_, i) => ({ x: p.from.x + (p.to.x - p.from.x) * i / n, y: p.from.y + (p.to.y - p.from.y) * i / n }));
     });
     for (let a = 0; radius && a < 6.28; a += 0.25) points.push({ x: centre.x + Math.cos(a) * radius, y: centre.y + Math.sin(a) * radius });
-    squads.push({ posts, points, radius, centre, h, kinds: group.map(m => m.t), name: `Squad ${squads.length + 1}`, start: 0, way: 1 });
+    const indoor = group.some(m => m.in), ids = group.map(m => `${m.x},${m.y},${m.h || 0}`);
+    squads.push({ indoor, ids, posts, points, radius, centre, h, kinds: group.map(m => m.t), name: `Squad ${squads.length + 1}`, start: 0, way: 1 });
   }
 }
 /**
@@ -182,6 +183,8 @@ const pointOn = (points, s) => {
   return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
 };
 
+const MARCH = 3.6; // metres a second on the way out from the factory
+
 export function createCombat(scene, player) {
   const bots = [], bolts = [], sparks = [], squads = [];
   let clock = 0; // seconds of patrolling, for the squads that keep time together
@@ -235,9 +238,12 @@ export function createCombat(scene, player) {
     const dx = next.x - prev.x, dy = next.y - prev.y, d = Math.hypot(dx, dy) || 1;
     return { x: at.x - dy / d * side, y: at.y + dx / d * side, at };
   }
-  function spawn(squad, n) {
+  function spawn(squad, n, from) {
+    if (squad.indoor && cleared(squad.ids[n])) return; // broken indoors: broken for good
     const kind = squad.kinds[n], K = KINDS[kind], spot = place(squad, n);
-    const home = barred(spot.x, spot.y, 0.45, squad.h) ? { x: spot.at.x, y: spot.at.y } : { x: spot.x, y: spot.y };
+    let home = barred(spot.x, spot.y, 0.45, squad.h) ? { x: spot.at.x, y: spot.at.y } : { x: spot.x, y: spot.y };
+    const route = from ? factory.route(home) : null;
+    if (from) home = from;
     const actor = makeActor('robot', K.height, K.tint);
     if (kind === 'blue') actor.hold('blaster');
     const ring = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color: '#ff3b30', transparent: true, opacity: 0.8 }));
@@ -247,7 +253,7 @@ export function createCombat(scene, player) {
     bar.visible = front.visible = false;
     scene.add(actor.object, ring, bar, front);
     for (const o of [actor.object, ring, bar, front]) o.userData.level = squad.h || 0;
-    bots.push({ kind, K, squad, n, h: squad.h || 0, ...home, actor, ring, back: bar, front, hp: K.hp, state: 'patrol', t: 0,
+    bots.push({ id: squad.ids?.[n], indoor: !!squad.indoor, route, stuck: 0, kind, K, squad, n, h: squad.h || 0, ...home, actor, ring, back: bar, front, hp: K.hp, state: route ? 'march' : 'patrol', t: 0,
       facing: Math.random() * 6.28, path: [], repath: 0, cool: 0, stun: 0, push: { x: 0, y: 0 }, seen: null, cover: null, moving: 0 });
   }
   function spawnSquad(squad) {
@@ -255,6 +261,13 @@ export function createCombat(scene, player) {
     squad.kinds.forEach((_, n) => spawn(squad, n));
   }
   squads.forEach(q => q.startWay = q.way);
+  // a wiped out road squad is built again and walks out of the factory gate, two abreast
+  let factory = null, cleared = () => false;
+  function send(squad) {
+    squad.s = squad.start; squad.way = squad.startWay; squad.wait = 90; squad.offset = { x: 0, y: 0 }; squad.goal = null;
+    squad.kinds.forEach((_, n) => spawn(squad, n, { x: factory.gate.x - Math.floor(n / 2) * 1.2, y: factory.gate.y + (n % 2 ? 0.7 : -0.7) }));
+  }
+  const after = b => b.route ? 'march' : 'patrol'; // what it goes back to once it loses you
   function removeBot(b) { scene.remove(b.actor.object, b.ring, b.back, b.front); }
 
   function reset() {
@@ -267,8 +280,8 @@ export function createCombat(scene, player) {
   function alert(b, at) {
     if (b.state === 'dead') return;
     b.seen = { x: at.x, y: at.y };
-    if (b.state !== 'patrol' && b.state !== 'search') return;
-    for (const o of bots) if (o.squad === b.squad && (o.state === 'patrol' || o.state === 'search')) { o.state = 'alert'; o.t = 0.4; o.seen = { ...b.seen }; }
+    if (!['patrol', 'search', 'march'].includes(b.state)) return;
+    for (const o of bots) if (o.squad === b.squad && ['patrol', 'search', 'march'].includes(o.state)) { o.state = 'alert'; o.t = 0.4; o.seen = { ...b.seen }; }
     sound('alert');
   }
   const sameFloor = b => Math.abs(b.h - (player.h || 0)) < 1.8;
@@ -323,8 +336,8 @@ export function createCombat(scene, player) {
     b.moving = 0; b.cool -= dt; b.t -= dt;
     // notice the player: ahead of them within sightRange, or very close in any direction
     const ahead = Math.cos(angleTo(b, player) - b.facing) > 0.2;
-    if ((b.state === 'patrol' || b.state === 'search') && sight && (d < (player.sneaking ? 3 : 7) || (d < sightRange * (player.sneaking ? 0.45 : 1) && ahead))) alert(b, player);
-    if (sight && b.state !== 'patrol') b.seen = { x: player.x, y: player.y };
+    if (['patrol', 'search', 'march'].includes(b.state) && sight && (d < (player.sneaking ? 3 : 7) || (d < sightRange * (player.sneaking ? 0.45 : 1) && ahead))) alert(b, player);
+    if (sight && b.state !== 'patrol' && b.state !== 'march') b.seen = { x: player.x, y: player.y };
 
     if (b.state === 'alert') {
       b.facing = turnToward(b.facing, angleTo(b, b.seen), dt * 8);
@@ -334,9 +347,14 @@ export function createCombat(scene, player) {
       const goal = place(b.squad, b.n), far = distance(b, goal);
       const to = barred(goal.x, goal.y, 0.45, b.h) ? goal.at : goal;
       if (far > 0.25) go(b, to, Math.min(K.walk + 1.5, PACE + (far - 0.5)), dt);
+    } else if (b.state === 'march') {
+      // on to the next point of the route; one it cannot reach is given up on
+      if (distance(b, b.route[0]) < 1.5 || (b.stuck += dt) > 6) { b.route.shift(); b.stuck = 0; }
+      if (!b.route.length) { b.route = null; b.state = 'patrol'; } else go(b, b.route[0], MARCH, dt);
     } else if (b.state === 'chase') {
       const post = b.squad.posts?.[b.n], from = post ? post.from : b.squad.points[0], to = post ? post.to : b.squad.points.at(-1);
-      if (!alive || segmentDistance(b.x, b.y, from.x, from.y, to.x, to.y) > GIVE_UP + (b.squad.radius || 0)) { b.state = 'patrol'; return; }
+      const lost = b.route ? d > 30 : segmentDistance(b.x, b.y, from.x, from.y, to.x, to.y) > GIVE_UP + (b.squad.radius || 0);
+      if (!alive || lost) { b.state = after(b); return; }
       if (b.kind === 'blue') {
         if (b.cover) {
           go(b, b.cover, K.speed, dt);
@@ -369,7 +387,7 @@ export function createCombat(scene, player) {
       }
     } else if (b.state === 'search') {
       b.facing += dt * 1.6;
-      if (b.t <= 0) b.state = 'patrol';
+      if (b.t <= 0) b.state = after(b);
     }
   }
 
@@ -381,7 +399,15 @@ export function createCombat(scene, player) {
     const on = watched.some(c => distance(b, c) < 40), seen = !far && (on || distance(b, player) < 60);
     b.actor.object.visible = seen;
     b.actor.shadow(on || distance(b, player) < 30);
-    if (far) { const spot = place(b.squad, b.n).at; b.x = spot.x; b.y = spot.y; b.state = 'patrol'; b.sx = undefined; b.ring.visible = b.back.visible = b.front.visible = false; return; }
+    if (far) {
+      if (b.route) { // still on its way: it gets there whether you are watching or not
+        const next = b.route[0], gap = distance(b, next), step = MARCH * dt;
+        if (gap <= step) { b.x = next.x; b.y = next.y; b.route.shift(); if (!b.route.length) b.route = null; }
+        else { b.x += (next.x - b.x) / gap * step; b.y += (next.y - b.y) / gap * step; }
+        b.state = after(b);
+      } else { const spot = place(b.squad, b.n).at; b.x = spot.x; b.y = spot.y; b.state = 'patrol'; }
+      b.sx = undefined; b.ring.visible = b.back.visible = b.front.visible = false; return;
+    }
     if (b.state === 'dead') {
       b.actor.pose('die', { once: true });
       if (b.t < 0.8) b.actor.object.position.y -= dt * 1.2;
@@ -440,8 +466,8 @@ export function createCombat(scene, player) {
     gun.cool -= dt; gun.swing -= dt; clock += dt;
     for (const q of squads) {
       const crew = bots.filter(b => b.squad === q && b.state !== 'dead');
-      // a wiped out squad comes back once you are well away
-      if (!crew.length) { if ((q.wait -= dt) <= 0 && distance(player, q.points[0]) > 70) spawnSquad(q); continue; }
+      // indoors, broken is broken; a road squad is replaced from the factory
+      if (!crew.length) { if (!q.indoor && factory && (q.wait -= dt) <= 0) send(q); continue; }
       // the squad moves along its beat only while all of it is on patrol
       if (crew.every(b => b.state === 'patrol')) {
         if (q.radius) roam(q, dt);
@@ -481,5 +507,7 @@ export function createCombat(scene, player) {
     get destroyed() { return destroyed; },
     set sightRange(n) { sightRange = n; },
     set onDeath(f) { onDeath = f; },
+    set factory(f) { factory = f; },
+    set cleared(f) { cleared = f; },
   };
 }
