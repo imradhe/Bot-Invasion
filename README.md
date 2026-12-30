@@ -4,7 +4,7 @@ A three.js game on a map of the IIIT Hyderabad campus. Unofficial, not made or e
 
 Bots have taken over the campus, the dogs are locked up and the students are missing. You are a fresher who has not registered yet. Find Blue Locus Robotics in CIE and take it from there. Stage 1 (prologue and the first missions) is playable.
 
-**Play:** <https://imradhe.github.io/campus-pet-rescue/>
+**Play:** <https://imradhe.github.io/Bot-Invasion/>
 
 ## Run
 

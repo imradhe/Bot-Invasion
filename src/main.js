@@ -447,7 +447,8 @@ function hud(now) {
 }
 
 const combat = createCombat(scene, player);
-const story = createStory({ scene, player, M, TH, message, showCards });
+const story = createStory({ scene, player, M, TH, message, showCards,
+  hunted: () => combat.bots.some(b => ['alert', 'chase', 'windup'].includes(b.state)) });
 combat.onDeath = story.drop;
 story.floorPlan(floorPlans({ floors: campus.fl, world: campus.w }, [{ key: 'vindhya', name: 'Vindhya', interior: true }])[1]);
 const canteens = M.places.canteens;

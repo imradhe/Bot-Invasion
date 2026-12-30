@@ -36,7 +36,7 @@ const START_ITEM = 1, REGISTER = 3, LOCATOR_STEP = 3;
 const OPENS = 14, DEADLINE = 16; // the story starts at 2 PM, and the first mission has to be done by 4
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 
-export function createStory({ scene, player, M, TH, message, showCards }) {
+export function createStory({ scene, player, M, TH, message, showCards, hunted }) {
   const items = new Map((M.places.items || []).map(o => {
     const h = o.h || 0;
     let [x, y] = o.at;
@@ -44,7 +44,7 @@ export function createStory({ scene, player, M, TH, message, showCards }) {
     return [o.id, { x, y, h, label: o.label }];
   }));
   const start = items.get(START_ITEM) || { ...M.places.start, h: 0 };
-  const fresh = () => ({ step: 0, x: start.x, y: start.y, h: 0, cards: 0, money: 0, parts: {}, seen: [], hinted: [], time: OPENS });
+  const fresh = () => ({ step: 0, x: start.x, y: start.y, h: 0, cards: 0, money: 0, parts: {}, seen: [], unread: [], hinted: [], time: OPENS });
   let state = fresh(), saved = false;
   try {
     const s = JSON.parse(localStorage.getItem(SAVE));
@@ -156,7 +156,6 @@ export function createStory({ scene, player, M, TH, message, showCards }) {
     });
   }
   function pickUp(dt) {
-    const news = [];
     for (let i = loot.length - 1; i >= 0; i--) {
       const c = loot[i];
       c.m.rotation.y += dt * 2;
@@ -164,14 +163,21 @@ export function createStory({ scene, player, M, TH, message, showCards }) {
       scene.remove(c.m); loot.splice(i, 1);
       if (c.kind === 'card') { state.cards++; state.money += c.value; message(`Student ID card: ₹${c.value}`); }
       else { state.parts[c.kind] = (state.parts[c.kind] || 0) + 1; message(`${c.kind[0].toUpperCase()}${c.kind.slice(1)} +1`); }
-      if (!state.seen.includes(c.kind)) {
-        state.seen.push(c.kind);
-        const [name, text] = LOOT[c.kind].first;
-        news.unshift({ title: `Congrats! You collected your first ${name}`, text, button: 'Continue', bare: true });
-      }
+      if (!state.seen.includes(c.kind)) { state.seen.push(c.kind); state.unread.push(c.kind); }
       save(); refresh(); sound('step');
     }
-    if (news.length) showCards(news);
+  }
+  // the first of each is worth a word, but not in the middle of a fight: it waits until no bot is after you
+  let calm = 0;
+  function congratulate(dt) {
+    calm = player.hp > 0 && !hunted() ? calm + dt : 0;
+    if (!state.unread.length || calm < 1.5) return;
+    const news = Object.keys(LOOT).filter(kind => state.unread.includes(kind)).map(kind => {
+      const [name, text] = LOOT[kind].first;
+      return { title: `Congrats! You collected your first ${name}`, text, button: 'Continue', bare: true };
+    });
+    state.unread = []; save();
+    showCards(news);
   }
 
   return {
@@ -233,6 +239,7 @@ export function createStory({ scene, player, M, TH, message, showCards }) {
       tell(dt);
       if (step() && !step().act && goal() && near(goal(), step().reach)) advance();
       pickUp(dt);
+      congratulate(dt);
     },
     /** Put the on-screen marker over the goal, pinned to the edge of the screen when it is out of view. */
     marker(el, camera) {
