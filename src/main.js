@@ -1,18 +1,23 @@
 import * as THREE from 'three';
 import { camH } from '../vendor/iiith3d/terrain.js';
-import { BOUNDS, blocked, outside, floorAt, buildWorld, lineBlocked, label, addSolid } from './world.js';
+import { BOUNDS, blocked, outside, floorAt, buildWorld, lineBlocked, label, addSolid, flightBlocked, ceilingAt } from './world.js';
 import { makeActor } from './character.js';
-import { createCombat, BATON, SIGHT } from './combat.js';
+import { createWeather } from './weather.js';
+import { createCombat, ARSENAL, SIGHT } from './combat.js';
 import { createDayNight } from './daynight.js';
-import { sound, unlockAudio, setLevel } from './audio.js';
-import { createCheats } from './cheats.js';
+import { sound, unlockAudio, setLevel, rocket } from './audio.js';
+import { CODES, createCheats } from './cheats.js';
+import { hideChits } from './chits.js';
+import { ICONS } from './icons.js';
+import { unlock } from './closed.js';
+import { CHEAT_OPENS } from './access.js';
 import { settings, settingsPanel } from './settings.js';
 import { createCCTV } from './cctv.js';
 import { createDoors } from './doors.js';
 import { createFactory } from './factory.js';
 import { furnishOffice } from './rooms.js';
 import { createLocator } from './locator.js';
-import { nearestFree } from './nav.js';
+import { nearestFree, forget } from './nav.js';
 import { roadKey } from './access.js';
 import { createStory } from './story.js';
 import { createCanteen } from './canteen.js';
@@ -85,7 +90,7 @@ let drop = null; // the height being fallen to as you jump out of the window
 let aiming = false;
 
 player.hit = (amount, from) => {
-  if (cheats.on.health || cheats.on.ghost) return;
+  if (cheats.on.health || cheats.on.ghost || cheats.on.armour) return;
   if (player.hp <= 0 || player.roll > 0 || player.safe < 0 || Math.abs(player.h - (from?.h || 0)) > 1.8) return; // nothing reaches through a floor
   player.hp = Math.max(0, player.hp - amount); player.safe = 0; character.flash(); sound('hurt');
   $('hurt').style.opacity = 0.7; setTimeout(() => $('hurt').style.opacity = 0, 120);
@@ -102,6 +107,24 @@ const cheats = createCheats((code, about, on) => {
     return;
   }
   if (code === 'HEALTH' && on) player.hp = 100;
+  // a word starting with M has just switched the sound: put it back as it was
+  if (CODES[code][0][0] === 'M') { settings.effects = !settings.effects; setLevel(); panel.show(); }
+  if (code === 'OPEN') {
+    unlock(CHEAT_OPENS, on); forget();
+    if (!on && outside(player.x, player.y, RADIUS)) land(player.x, player.y, true); // shut in: put out on the doorstep
+  }
+  if (code === 'ARMOUR') { combat.armour = on; character.armour(on); }
+  if (code === 'FREEZE') {
+    combat.frozen = on;
+  }
+  if (code === 'SLOW') combat.pace = on ? SLOWED : 1;
+  if (code === 'JOIN') combat.joined = on;
+  if (code === 'RAIN' || code === 'CLOUDY') weather.set(cheats.on);
+  if (code === 'TIME') {
+    const [hour, name] = TIMES.find(([h]) => h > clock.time * 24 + 0.1) || TIMES[0];
+    clock.time = hour / 24; story.endless(); clock.redraw();
+    sound('pickup'); return message(`Cheat: ${name}`);
+  }
   if (code === 'GHOST') { player.unseen = on; character.fade(on); }
   if (code === 'FLY') {
     // pressing F has only just landed you: the rest of the word must not take off again
@@ -110,6 +133,10 @@ const cheats = createCheats((code, about, on) => {
   }
   sound('pickup'); message(`Cheat ${on ? 'activated' : 'off'}: ${about}`);
 });
+const SLOWED = 0.35, WHEELS = 2.6, WHEELS_SHIFT = 4.5; // times your usual speed on wheels, and with Shift
+const TIMES = [[6.5, 'sunrise'], [13, 'afternoon'], [17.6, 'sunset'], [22, 'night']];
+/** How fast everything but you is going. */
+const worldPace = () => cheats.on.slow ? SLOWED : 1;
 // ---------- flying, as IIITH3D does it ----------
 const FLY = 16, FLY_FAST = 60, CEILING = 400;
 const wing = new THREE.Vector3(); // velocity: x east, y up, z north
@@ -119,7 +146,7 @@ function touchDown() {
   view.pitch = THREE.MathUtils.clamp(view.pitch, -0.2, 1.2); player.wx = player.wy = 0;
   land(player.x, player.y, false); // and fall from where you are
 }
-/** W flies where you look, up or down included; Space rises, C sinks, Shift is faster. Nothing is in the way. */
+/** W flies where you look, up or down included; Space rises, C sinks, Shift boosts. Walls, floors, roofs and trees stop you. */
 function fly(dt) {
   const side = !!(keys.KeyD || keys.ArrowRight) - !!(keys.KeyA || keys.ArrowLeft);
   const ahead = !!(keys.KeyW || keys.ArrowUp) - !!(keys.KeyS || keys.ArrowDown);
@@ -128,11 +155,22 @@ function fly(dt) {
   const f = ahead / long, r = side / long, sin = Math.sin(view.yaw), cos = Math.cos(view.yaw), tilt = Math.cos(view.pitch);
   const want = new THREE.Vector3((sin * f * tilt + cos * r) * speed, (up - Math.sin(view.pitch) * f) * speed, (cos * f * tilt - sin * r) * speed);
   wing.lerp(want, 1 - Math.exp(-dt * 7));
-  // level flight stays level over hills; high up, the ground's small bumps are averaged out
-  const before = camH(player.x, -player.y, player.h);
-  const [x0, x1, y0, y1] = BOUNDS;
-  player.x = THREE.MathUtils.clamp(player.x + wing.x * dt, x0, x1); player.y = THREE.MathUtils.clamp(player.y + wing.z * dt, y0, y1);
-  player.h = THREE.MathUtils.clamp(player.h + wing.y * dt + before - camH(player.x, -player.y, player.h), 0, CEILING);
+  // small steps, one direction at a time, so that you slide along what you hit and never pass through it
+  const n = Math.ceil(wing.length() * dt / 0.2) || 1, step = dt / n, [x0, x1, y0, y1] = BOUNDS;
+  for (let i = 0; i < n; i++) {
+    // level flight stays level over hills; high up, the ground's small bumps are averaged out
+    const before = camH(player.x, -player.y, player.h);
+    for (const [axis, to] of [['x', [x0, x1]], ['y', [y0, y1]]]) {
+      const way = axis === 'x' ? 'x' : 'z', next = THREE.MathUtils.clamp(player[axis] + wing[way] * step, ...to);
+      if (flightBlocked(axis === 'x' ? next : player.x, axis === 'y' ? next : player.y, RADIUS, player.h)) wing[way] = 0;
+      else player[axis] = next;
+    }
+    let h = player.h + wing.y * step + before - camH(player.x, -player.y, player.h);
+    const floor = floorAt(player.x, player.y, player.h, 0.3), roof = ceilingAt(player.x, player.y, player.h, h);
+    if (h < floor) { h = floor; wing.y = Math.max(0, wing.y); }
+    if (h + 1.75 > roof) { h = Math.max(floor, roof - 1.75); wing.y = Math.min(0, wing.y); }
+    player.h = Math.min(CEILING, h);
+  }
   player.air = true; player.lift = 0; player.shown = player.h; player.top = undefined; player.speed = player.pace = 0;
   if (Math.hypot(wing.x, wing.z) > 0.5) player.facing = Math.atan2(wing.x, -wing.z);
 }
@@ -394,6 +432,8 @@ addEventListener('keydown', e => {
   const skip = scene_();
   if (skip) return sceneKey(e, skip);
   const step = ['Equal', 'NumpadAdd'].includes(e.code) ? 1.25 : ['Minus', 'NumpadSubtract'].includes(e.code) ? 0.8 : 0;
+  // LANDOWN starts with the locator's key: its next letter puts the map away again
+  if (locating && !jumping && cheats.type(e.code)) return closeLocator();
   if (locating) return step ? zoomMap(step) : e.code === 'Escape' || code === 'KeyL' ? closeLocator() : undefined;
   // cheat codes are typed straight into the game
   if (!paused && player.hp > 0 && !canteen.open && !cctv.open && !story.reading && !e.repeat && cheats.type(e.code)) {
@@ -472,7 +512,7 @@ canvas.addEventListener('mousedown', e => {
   if (story.reading) return story.closeBook();
   if (!locked() && !noLock) return lock();
   if (e.button === 2) aiming = true;
-  if (e.button === 0 && !combat.gun.armed) message('You have nothing to fight with yet');
+  if (e.button === 0 && !combat.gun.armed) message(owned().length > 1 ? 'Your hands are empty: scroll for a weapon' : 'You have nothing to fight with yet');
   else if (e.button === 0) { face(); firing = true; combat.attack(); }
 });
 addEventListener('mouseup', e => { if (e.button === 0) firing = false; if (e.button === 2) aiming = false; });
@@ -539,11 +579,12 @@ function update(dt) {
   const len = Math.hypot(dx, dy);
   const running = len > 0 && (keys.ShiftLeft || keys.ShiftRight) && player.stamina > 0;
   if (running) player.sneaking = false;
-  player.stamina = THREE.MathUtils.clamp(player.stamina + (running && !cheats.on.fast ? -0.16 : 0.16) * dt, 0, 1);
+  player.stamina = THREE.MathUtils.clamp(player.stamina + (running && !cheats.on.fast && !cheats.on.wheels ? -0.16 : 0.16) * dt, 0, 1);
 
-  const target = (len ? (running ? RUN : player.sneaking ? SNEAK : WALK) : 0) * (cheats.on.fast ? 3 : 1);
+  const skating = cheats.on.wheels && !cheats.on.fly;
+  const target = (len ? (running ? RUN : player.sneaking ? SNEAK : WALK) : 0) * Math.max(cheats.on.fast ? 3 : 1, skating ? running ? WHEELS_SHIFT : WHEELS : 1);
   // build up and shed speed instead of starting, stopping and turning on the spot
-  const ease = 1 - Math.exp(-dt * (len ? 11 : 15));
+  const ease = 1 - Math.exp(-dt * (skating ? (len ? 2.5 : 1.6) : len ? 11 : 15)); // on wheels you glide
   player.wx += ((len ? dx / len : 0) * target - player.wx) * ease;
   player.wy += ((len ? dy / len : 0) * target - player.wy) * ease;
   player.speed = Math.hypot(player.wx, player.wy);
@@ -572,20 +613,50 @@ function update(dt) {
   character.object.rotation.y = player.facing;
   player.pace += (moved - player.pace) * (1 - Math.exp(-dt * 12));
   player.sprinting = player.pace > (player.sprinting ? 5.6 : 6.4); // two thresholds, so the gait does not flicker
-  const gait = player.air ? 'jump' : player.roll > 0 || (player.sneaking && player.pace < 0.25) ? 'crouch' : player.sprinting ? 'sprint' : player.pace > 0.25 ? 'walk' : 'idle';
-  const armPose = player.roll <= 0 && gun.swing > 0 ? 'attack-melee-right' : null;
+  // on wheels you stand and lean into it, instead of running
+  const rolls = skating && !player.air && player.roll <= 0;
+  character.wheels(skating ? Math.max(0.001, player.pace) : 0, dt);
+  character.object.rotation.order = 'YXZ'; // leaning into it, on wheels or on your boots
+  character.object.rotation.x = cheats.on.fly ? Math.min(0.55, Math.hypot(wing.x, wing.z) * 0.01) : rolls ? Math.min(0.22, player.pace * 0.012) : 0;
+  player.wheeling = rolls && player.pace > 0.5 ? Math.min(0.8, player.pace / 20) : 0;
+  const gait = rolls || cheats.on.fly ? 'idle' : player.air ? 'jump' : player.roll > 0 || (player.sneaking && player.pace < 0.25) ? 'crouch' : player.sprinting ? 'sprint' : player.pace > 0.25 ? 'walk' : 'idle';
+  const ranged = gun.armed && gun.kind !== 'bat';
+  const armPose = player.roll > 0 ? null : gun.swing > 0 ? ranged ? 'holding-right-shoot' : 'attack-melee-right' : ranged ? 'holding-right' : null;
   character.pose(gait, { speed: gait === 'walk' ? player.pace / 3.4 : gait === 'sprint' ? player.pace / 7 : 1, armPose });
   character.update(dt);
-  if (moved > 0.5 && !player.air && !player.sneaking && player.roll <= 0 && (player.stride += moved * dt) > 1.3) { player.stride = 0; sound('step'); }
+  // the harder you push, the longer the flames and the louder the roar
+  const thrust = cheats.on.fly ? (keys.ShiftLeft || keys.ShiftRight ? 1 : wing.length() > 2 || keys.Space ? 0.65 : 0.35) : 0;
+  character.boots(thrust, dt); rocket(thrust);
+  if (moved > 0.5 && !rolls && !player.air && !player.sneaking && player.roll <= 0 && (player.stride += moved * dt) > 1.3) { player.stride = 0; sound('step'); }
   combat.sightRange = SIGHT - clock.night * 6; // bots see less after dark
   combat.update(dt, firing);
   story.update(dt);
   serve(dt);
-  works.update(dt, player);
+  works.update(cheats.on.freeze ? 0 : dt * worldPace(), player);
   if (landing && drop === null && (landing -= dt) <= 0) { landing = 0; sound('step'); story.begin(); }
-  if (combat.gun.armed !== story.armed) arm();
+  if (owned().join() !== had) arm(true);
 }
-function arm() { combat.gun.armed = story.armed; character.hold(story.armed ? 'bat' : null); }
+// what you can have in your hand, gone round with the mouse wheel: nothing, and whatever you have got
+const owned = () => ['hands', ...(cheats.on.weapons ? Object.keys(ARSENAL) : story.armed ? ['bat'] : [])];
+let wielded = 'hands', had = '', turned = 0;
+/** Put the right thing in your hand. `fresh`: what you own has changed, so take up the newest. */
+function arm(fresh) {
+  const have = owned();
+  if (fresh) wielded = have.length > 1 ? 'bat' : 'hands';
+  had = have.join();
+  combat.gun.armed = wielded !== 'hands'; combat.gun.kind = combat.gun.armed ? wielded : 'bat';
+  character.hold(combat.gun.armed ? wielded : null);
+  $('weapon-icon').innerHTML = ICONS[wielded]; $('weapon-name').textContent = ARSENAL[wielded]?.label || 'Hands';
+}
+addEventListener('wheel', e => {
+  if (locating || paused || roller.open || canteen.open || cctv.open || owned().length < 2) return;
+  e.preventDefault();
+  turned += e.deltaY || e.deltaX;
+  if (Math.abs(turned) < 40) return; // one step for a notch, or a short swipe
+  const have = owned();
+  wielded = have[(have.indexOf(wielded) + Math.sign(turned) + have.length) % have.length];
+  turned = 0; arm(); sound('step');
+}, { passive: false });
 
 // third person: behind the player, pulled in by walls, low enough indoors to stay under the ceiling
 const eye = new THREE.Vector3(), look = new THREE.Vector3(), want = new THREE.Vector3(), spot = { x: 0, y: 0 };
@@ -643,7 +714,7 @@ function aim() {
 const lifted = [];
 let time = 0;
 function render(dt) {
-  time += dt; campus.U.time.value = time;
+  time += dt * worldPace(); campus.U.time.value = time;
   const p = camera.position, floor = p.y - TH(p.x, p.z);
   let block = null;
   if (inside) block = campus.plan.find(b => b.floors.length && campus.fl[b.id].title === placeName) || null;
@@ -654,7 +725,8 @@ function render(dt) {
   campus.ground.grass.update(p, camera);
   campus.sky.update(camera, time);
   campus.extra.tick.forEach(f => f(time, p));
-  campus.people.update(time, dt, walker.p, camera);
+  campus.people.update(time, dt * worldPace(), walker.p, camera);
+  weather.update(paused ? 0 : dt * worldPace(), camera, inside || works.inside(player) || works.inStore(player));
   for (const o of scene.children) if (o.userData.game && !o.isLight) {
     const mine = o === character.object;
     const level = o.userData.level;
@@ -669,7 +741,7 @@ function render(dt) {
     o.position.y += TH(o.position.x, o.position.z) + floor; const up = TH(o.position.x, o.position.z) + floor; lifted.push(o, o.position.y - up);
   }
   renderer.info.reset();
-  const exposure = (1 + (inside ? 0.06 : 0) + 0.55 * clock.night) * settings.brightness / 100;
+  const exposure = (1 + (inside ? 0.06 : 0) + 0.55 * clock.night) * settings.brightness / 100 * weather.gloom;
   if (!cctv.open) { campus.post.render(exposure, time); cctv.ambient(dt); }
   else if (!cctv.monitor(exposure)) { cctv.close(true); message('Something hit you'); }
   for (let i = 0; i < lifted.length; i += 2) lifted[i].position.y = lifted[i + 1];
@@ -742,7 +814,6 @@ function hud(now) {
   if (now - hudTick < 150) return;
   hudTick = now;
   $('clock').textContent = clock.label;
-  $('weapon').textContent = story.armed ? BATON.label : 'Unarmed';
   walker.p.set(player.x, player.h, -player.y); walker.yaw = player.facing + Math.PI;
   const here = where();
   inside = !!here.inside; placeName = here.n;
@@ -763,7 +834,7 @@ const cctv = createCCTV({ scene, M, renderer, campus, TH, player, you: character
     for (const b of combat.bots) if (b.state !== 'dead') { g.fillStyle = b.K.tint; g.beginPath(); g.arc(ox + (b.x - edge.x0) * k, oy + (edge.y1 - b.y) * k, b.kind === 'red' ? 5 : 3.5, 0, 7); g.fill(); }
     g.fillStyle = '#53e0ff'; g.font = '700 22px system-ui'; g.fillText('CAMPUS · LIVE', 14, 28);
   } });
-const story = createStory({ scene, player, M, TH, message, showCards, bench,
+const story = createStory({ scene, player, M, TH, message, showCards, bench, chits: hideChits(campus),
   hunted: () => combat.bots.some(b => ['alert', 'chase', 'windup'].includes(b.state)) });
 combat.onDeath = story.drop;
 combat.cleared = story.cleared;
@@ -823,6 +894,7 @@ function serve(dt) { // only the machines near enough to see are kept moving
 }
 const messDoor = createMessDoor(scene);
 const clock = createDayNight(scene, campus);
+const weather = createWeather(scene, campus, clock);
 // begin somewhere no patrol can see: the usual start, or the nearest open spot well away from every beat
 const quiet = p => combat.squads.every(q => q.points.every(o => distance(o, p) > 30));
 const fine = p => quiet(p) && !blocked(p.x, p.y, 0.6);
@@ -864,7 +936,7 @@ if (!PLANNING) renderer.setAnimationLoop(now => {
   if (!paused && now - last < 250) pace(now - last); // a long gap is a hidden tab, not a slow machine
   const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000)); last = now;
   if (!paused) {
-    update(dt); clock.update(dt, player); doors.update(dt, combat.bots);
+    update(dt); clock.update(dt * worldPace(), player); doors.update(dt, combat.bots);
     if (player.hp > 0 && drop === null && !story.reading && story.tick(clock.time * 24)) {
       timeUp = true; show('TIME’S UP', 'It is dark, and you still do not have the locator.', 'Try again', true);
     }

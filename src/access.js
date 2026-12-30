@@ -30,4 +30,7 @@ export function buildingList(floors, xf) {
   return [...blocks, ...others];
 }
 
+/** Shut until a cheat opens them. */
+export const CHEAT_OPENS = ['nilgiri', '-322,-54'];
+
 export const isOpen = (building, access) => access?.buildings?.[building.key] ?? building.interior;

@@ -7,6 +7,7 @@ import { sound } from './audio.js';
 import { createRegister } from './register.js';
 import { locatorModel } from './locator.js';
 import { itemModel } from './items.js';
+import { CODES } from './cheats.js';
 
 import { keyText, write } from './keys.js';
 const SAVE = 'rescue.story.v3'; // 2: the story now opens at the mess
@@ -47,7 +48,7 @@ const OPENS = 14, DEADLINE = 18; // you land at 2 PM, lunch is on until half pas
 const LANDED_HP = 85; // what going through a window leaves you with
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 
-export function createStory({ scene, player, M, TH, message, showCards, hunted, bench }) {
+export function createStory({ scene, player, M, TH, message, showCards, hunted, bench, chits = [] }) {
   const items = new Map((M.places.items || []).map(o => {
     const h = o.h || 0;
     let [x, y] = o.at;
@@ -59,7 +60,7 @@ export function createStory({ scene, player, M, TH, message, showCards, hunted, 
   const mess = (M.places.canteens || []).find(c => c.n === 'Bakul Mess');
   if (mess) items.set('mess', { x: mess.x, y: mess.y, h: mess.h || 0 });
   const start = items.get(START_ITEM) || { ...M.places.start, h: 0 };
-  const fresh = () => ({ step: 0, x: start.x, y: start.y, h: 0, cards: 0, money: 0, parts: {}, sold: [], seen: [], unread: [], hinted: [], time: OPENS, hp: LANDED_HP, dead: [], coupon: false, stats: { yellow: 0, blue: 0, red: 0, meals: 0, walked: 0 }, knocks: 0 });
+  const fresh = () => ({ step: 0, x: start.x, y: start.y, h: 0, cards: 0, money: 0, parts: {}, sold: [], seen: [], unread: [], hinted: [], time: OPENS, hp: LANDED_HP, dead: [], coupon: false, stats: { yellow: 0, blue: 0, red: 0, meals: 0, walked: 0 }, knocks: 0, chits: [], endless: false });
   // a checkpoint is everything you had at that moment, and being knocked out (or reloading) takes you back to it
   const KEPT = ['x', 'y', 'h', 'hp', 'time', 'cards', 'money', 'parts', 'sold', 'coupon', 'stats'];
   const snapshot = from => JSON.parse(JSON.stringify(Object.fromEntries(KEPT.map(k => [k, from[k]]))));
@@ -116,6 +117,14 @@ export function createStory({ scene, player, M, TH, message, showCards, hunted, 
   ring.rotation.x = -Math.PI / 2; ring.position.y = 0.07;
   const halo = new THREE.Group(); halo.add(ring); scene.add(halo);
 
+  // chits with cheat codes on them: once read, they are yours for good, whatever happens to you
+  const papers = chits.map(c => {
+    const m = itemModel('chit');
+    m.rotation.set(-Math.PI / 2, 0, c.x % 3); m.position.set(c.x, c.lift, -c.y); m.userData.level = c.h; scene.add(m);
+    return { ...c, m };
+  });
+  const chitHere = () => papers.find(c => !state.chits.includes(c.code) && distance(player, c) < 1.8 && Math.abs(player.h - c.h) < 1.5);
+
   // ---------- hints ----------
   const waiting = [];
   let left = 0;
@@ -145,6 +154,7 @@ export function createStory({ scene, player, M, TH, message, showCards, hunted, 
     const s = step(), at = goal();
     const parts = Object.entries(state.parts).map(([kind, n]) => `${kind[0].toUpperCase()}${kind.slice(1)} ${n}`).join(' · ');
     document.getElementById('purse').textContent = [state.cards ? `${state.cards} ID cards · ₹${state.money}` : '', parts].filter(Boolean).join('\n');
+    for (const c of papers) c.m.visible = !state.chits.includes(c.code);
     beacon.visible = !!at && state.step > LOCATOR_STEP; // only the locator points at things
     if (at) { beacon.position.set(at.x, 1.3, -at.y); beacon.userData.level = at.h; delete beacon.userData.top; }
     const bat = props.get(BAT); if (bat) bat.visible = state.step <= BAT_STEP;
@@ -250,6 +260,7 @@ export function createStory({ scene, player, M, TH, message, showCards, hunted, 
         part('scrap', 'Scrap', 'Break any bot.', 'For building weapons in the 3D printing lab. Not open yet.'),
         part('battery', 'Battery', 'Break bots. Blue and red ones drop the most.', 'Powers the weapons you build. Not open yet.'),
         part('circuit', 'Circuit', 'Break blue and red bots.', 'For the strongest weapons. Not open yet.'),
+        state.chits.length && { kind: 'chit', name: 'Cheat chits', count: state.chits.length, find: 'Left about in unlikely places.', use: `Type while playing. ${state.chits.filter(id => CODES[id]).map(id => `${CODES[id][0]}: ${CODES[id][2].split('.')[0].toLowerCase()}`).join(' · ')}` },
         { kind: 'brochure', name: 'Blue Locus brochure', find: 'Handed out by the startup in CIE.', use: 'It tells you who to look for: Blue Locus Robotics.' },
         { kind: 'phone', name: 'Phone', find: 'Yours.', use: 'No network. It holds Karthik’s voice message.' },
       ].filter(Boolean);
@@ -305,6 +316,11 @@ export function createStory({ scene, player, M, TH, message, showCards, hunted, 
     get knowsCards() { return state.seen.includes('card'); },
     /** F pressed: use whatever is in reach. */
     interact() {
+      const c = chitHere();
+      if (c) {
+        state.chits.push(c.code); save(); refresh(); sound('pickup');
+        return showCards([{ title: 'You found a chit!', text: `Scrawled on it: ${CODES[c.code][0]}\n\n${CODES[c.code][2]}.\nType the word while playing.`, button: 'Continue', bare: true, award: 'chit' }]);
+      }
       // the bat can be had before you ever get to the mess
       if (state.step < BAT_STEP && near(items.get(BAT), 2.4)) { state.step = BAT_STEP; return advance(); }
       if (state.step === BAT_STEP && near(items.get(BAT), 2.4)) return advance();
@@ -314,7 +330,7 @@ export function createStory({ scene, player, M, TH, message, showCards, hunted, 
       register.open({ x: at.x, y: TH(at.x, -at.y) + floorAt(at.x, at.y, at.h), z: -at.y }, player);
       document.body.classList.add('watching');
     },
-    prompt: () => register.reading ? '' : state.step <= BAT_STEP && near(items.get(BAT), 2.4) ? 'Press F to pick up the cricket bat' : items.get(REGISTER) && near(items.get(REGISTER), 2.4) ? 'Press F to read the register'
+    prompt: () => register.reading ? '' : chitHere() ? 'Press F to read the chit' : state.step <= BAT_STEP && near(items.get(BAT), 2.4) ? 'Press F to pick up the cricket bat' : items.get(REGISTER) && near(items.get(REGISTER), 2.4) ? 'Press F to read the register'
       : step()?.act && goal() && near(goal(), 2.4) ? `Press F to ${step().act.toLowerCase()}` : '',
     get reading() { return register.reading; },
     get playing() { return register.playing; },
@@ -333,12 +349,14 @@ export function createStory({ scene, player, M, TH, message, showCards, hunted, 
     },
     /** The hour on the campus clock, as it was last saved. */
     get time() { return state.time; },
+    /** The time has been cheated with: from now on, dark does not end the game. */
+    endless() { state.endless = true; document.getElementById('clock').classList.remove('short'); save(); },
     /** Keep the time, warn as dusk comes near, and say true once it has run out before you have the locator. */
     tick(hour) {
       const was = state.time;
       state.time = hour;
       if (Math.floor(hour * 60) !== Math.floor(was * 60)) save(); // once a minute of campus time
-      if (!step() || state.step > LOCATOR_STEP) return false;
+      if (state.endless || !step() || state.step > LOCATOR_STEP) return false;
       const lunch = state.step === 0;
       for (const [at, text] of [[14 + 20 / 60, lunch ? 'The mess closes at 2:30' : 'Ten minutes of lunch left'], [14.5, lunch && 'The mess has closed. Any canteen will do.'], [17, 'The sun is going down. One hour left.'], [17.5, 'Half an hour of light left'], [17 + 50 / 60, 'Ten minutes left']])
         if (text && was < at && hour >= at) { message(text); sound('alert'); }

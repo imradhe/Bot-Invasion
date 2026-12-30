@@ -77,3 +77,73 @@ export function rolling(near) {
   clearTimeout(wheels.off);
   wheels.off = setTimeout(() => wheels.set(0, ac.currentTime), 300);
 }
+
+// marching: recordings of boots and dull impacts (Kenney's Impact Sounds, CC0, see assets/sounds)
+// [recording, gain, rate, low-pass Hz, delay in seconds]; the low-pass keeps anything from ringing
+const ARMOURED = [ // boots with a dull plate knock
+  ...[0, 0.014, 0.03].map(d => ['footstep_concrete', 0.3, 0.75, 2500, d]),
+  ['impactPlate_medium', 0.25, 0.55, 1200, 0.006],
+  ['impactSoft_heavy', 0.35, 0.7, 700, 0],
+];
+const HEAVY = [ // deep stamps
+  ['impactPunch_heavy', 0.45, 0.6, 700, 0],
+  ['impactSoft_heavy', 0.45, 0.55, 500, 0.012],
+  ['footstep_concrete', 0.2, 0.6, 1800, 0.004],
+];
+const MARCHES = { yellow: [ARMOURED, 0.25], blue: [ARMOURED, 0.55], red: [HEAVY, 0.25] }; // [layers, how loud]
+const clips = {};
+let bus = null;
+function load() {
+  bus = ac.createDynamicsCompressor(); bus.connect(out); // many feet, never clipping
+  for (const name of new Set([...ARMOURED, ...HEAVY].map(l => l[0]))) {
+    clips[name] = [];
+    for (let i = 0; i < 5; i++) fetch(`assets/sounds/${name}_00${i}.ogg`).then(r => r.arrayBuffer())
+      .then(b => ac.decodeAudioData(b)).then(b => clips[name].push(b)).catch(e => console.warn(`no sound ${name} ${i}`, e));
+  }
+}
+/** One footfall of the `count` bots of one colour, `near` (the closest of them) from 0 to 1. */
+export function stomp(kind, near, count) {
+  if (!ac || !level() || !(near > 0)) return;
+  if (!bus) load();
+  const [layers, volume] = MARCHES[kind], t = ac.currentTime, loud = volume * near * Math.min(1.25, 0.75 + count * 0.08);
+  for (const [name, gain, rate, cut, delay] of layers) {
+    const takes = clips[name];
+    if (!takes.length) continue;
+    const s = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain();
+    s.buffer = takes[Math.floor(Math.random() * takes.length)]; // one of five takes, so no two steps are alike
+    s.playbackRate.value = rate;
+    f.type = 'lowpass'; f.frequency.value = cut; g.gain.value = gain * loud;
+    s.connect(f).connect(g).connect(bus); s.start(t + delay);
+  }
+}
+
+// your rocket boots: a roar of burning gas over a low drone, running while they are lit
+let jets = null;
+function burner(ac, to) {
+  const gain = ac.createGain(), src = ac.createBufferSource(), low = ac.createBiquadFilter(), hiss = ac.createBiquadFilter(), sizzle = ac.createGain();
+  gain.gain.value = 0; gain.connect(to);
+  const buffer = ac.createBuffer(1, ac.sampleRate * 2, ac.sampleRate), data = buffer.getChannelData(0);
+  for (let i = 0; i < data.length; i++) data[i] = (Math.random() * 2 - 1) * (0.7 + 0.3 * Math.random());
+  src.buffer = buffer; src.loop = true;
+  low.type = 'lowpass'; low.frequency.value = 500; src.connect(low).connect(gain);
+  hiss.type = 'bandpass'; hiss.frequency.value = 2200; hiss.Q.value = 0.7; sizzle.gain.value = 0.18; src.connect(hiss).connect(sizzle).connect(gain);
+  const drone = ac.createOscillator(), body = ac.createGain();
+  drone.type = 'sawtooth'; drone.frequency.value = 55; body.gain.value = 0.12; drone.connect(body).connect(low);
+  src.start(); drone.start();
+  return {
+    set(thrust, t) {
+      gain.gain.setTargetAtTime(0.5 * thrust, t, 0.12);
+      low.frequency.setTargetAtTime(350 + 900 * thrust, t, 0.15);
+      drone.frequency.setTargetAtTime(45 + 45 * thrust, t, 0.2);
+    },
+  };
+}
+/** `thrust` from 0 (off) to 1 (boosting). Call every frame: it dies away by itself when the calls stop. */
+export function rocket(thrust) {
+  if (!ac || (!jets && !(thrust > 0))) return;
+  if (!jets && thrust > 0) noise(0.5, 0.35, 1400); // the light-up
+  jets ||= burner(ac, out);
+  jets.set(thrust, ac.currentTime);
+  clearTimeout(jets.off);
+  jets.off = setTimeout(() => jets.set(0, ac.currentTime), 250);
+}

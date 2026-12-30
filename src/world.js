@@ -1,7 +1,7 @@
 // The campus itself is the reference project's (see campus.js). This answers the game's questions about it in map
 // coordinates: x = east, y = north, metres, on a flat plane. Terrain height is added only when drawing.
 import * as THREE from 'three';
-import { drape } from '../vendor/iiith3d/terrain.js';
+import { drape, H as TH } from '../vendor/iiith3d/terrain.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildCampus } from './campus.js';
 import { closedBuildings, addShutters } from './closed.js';
@@ -59,6 +59,34 @@ export function outside(x, y, r) {
   for (const [px, py, pr] of around(x, y)) if (Math.hypot(x - px, y - py) < r + pr) return true;
   if (shut(x - r, y) || shut(x + r, y) || shut(x, y - r) || shut(x, y + r)) return true;
   return campus.w.water.some(ring => inRings(x, y, [ring]));
+}
+/**
+ * In the air: is there anything solid where you would be, `h` metres above the ground? A shut building is solid up to
+ * its roof, the compound wall and the things the game put down only as high as they stand, and a tree has its crown.
+ */
+export function flightBlocked(x, y, r, h) {
+  if (h < 3.2 && outside(x, y, r) && !shut(x, y)) return true;
+  if (shut(x, y) && h < roofAt(x, y) - 0.05) return true;
+  for (const [tx, ty, spread, tall, kind] of crowns.get(Math.floor(x / 12) * 4096 + Math.floor(y / 12)) || [])
+    if (h + 1.6 > tall * 0.35 && h < tall * 0.95 && Math.hypot(x - tx, y - ty) < r + spread * (kind === 5 ? 0.4 : 0.65)) return true;
+  const p = { x, z: -y };
+  campus.world.person = true; campus.world.resolve(p, r, h); campus.world.person = false;
+  return Math.abs(p.x - x) + Math.abs(p.z + y) > 0.01;
+}
+/** Every floor and roof over (x, y), as heights above the ground there. */
+function levels(x, y) {
+  const q = campus.world.sh.get(campus.world.key(Math.floor(x / C), Math.floor(-y / C))) || [];
+  return q.filter(s => x >= s.x0 && x <= s.x1 && -y >= s.z0 && -y <= s.z1 && inRings(x, y, s.rings))
+    .map(s => s.abs ? (s.y.call ? s.y(x, y) : s.y) - TH(x, -y) : s.y);
+}
+const roofAt = (x, y) => { const all = levels(x, y); return all.length ? Math.max(...all) : 8; };
+/** The lowest floor or roof that a head going up from `h0` to `h1` would hit, or Infinity. */
+export const ceilingAt = (x, y, h0, h1) => Math.min(Infinity, ...levels(x, y).filter(v => v > h0 + 1 && v < h1 + 1.75));
+const crowns = new Map(); // tree crowns by 12 m cell, and in each cell round them
+function plantCrowns(trees) {
+  for (const t of trees) for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
+    const k = (Math.floor(t[0] / 12) + i) * 4096 + Math.floor(t[1] / 12) + j; (crowns.get(k) || crowns.set(k, []).get(k)).push(t);
+  }
 }
 /** Height of the floor above the ground: plinths, steps and storeys. */
 export const floorAt = (x, y, from = 0, up = 0.8) => campus.world.ground(x, from, -y, up);
@@ -131,6 +159,7 @@ export function label(text, color = '#163a5fdd', scale = 45) {
 export async function buildWorld(renderer, scene, camera, progress) {
   campus = await buildCampus(renderer, scene, camera, progress);
   shut = closedBuildings(campus);
+  plantCrowns(campus.w.trees);
   addShutters(scene, campus, floorAt);
   netCourt(scene, campus);
   // the compound wall along the campus boundary (built in walls.html)

@@ -136,7 +136,23 @@ function bat() {
   return g;
 }
 
-const BUILD = { card, scrap, battery, circuit, bat };
+/** A torn scrap of ruled paper with something scrawled on it. */
+function chit() {
+  const g = new THREE.Group();
+  const face = painted(256, 180, x => {
+    x.fillStyle = '#f4ecd2'; x.fillRect(0, 0, 256, 180);
+    x.strokeStyle = '#9db4d6'; x.lineWidth = 2;
+    for (let y = 36; y < 180; y += 30) { x.beginPath(); x.moveTo(0, y); x.lineTo(256, y); x.stroke(); }
+    x.strokeStyle = '#1d2a44'; x.lineWidth = 6; x.beginPath(); x.moveTo(30, 90);
+    for (let i = 1; i < 12; i++) x.lineTo(30 + i * 18, 90 + (i % 2 ? -22 : 8));
+    x.stroke();
+  });
+  face.side = THREE.DoubleSide;
+  part(g, new THREE.PlaneGeometry(0.24, 0.17), face);
+  return g;
+}
+
+const BUILD = { card, scrap, battery, circuit, bat, chit };
 const made = {};
 /** A fresh copy of an item; geometry and materials are shared between copies. */
 export function itemModel(kind) { return (made[kind] ||= BUILD[kind]()).clone(true); }

@@ -4,6 +4,8 @@ import { BOUNDS, blocked, lineBlocked, floorAt } from './world.js';
 const [X0, X1, Y0, Y1] = BOUNDS;
 const STEP = 1, W = Math.ceil((X1 - X0) / STEP), H = Math.ceil((Y1 - Y0) / STEP);
 const grids = new Map(); // one per floor height: 0 unknown, 1 open, 2 solid. Filled as it is needed.
+/** Call when what is solid has changed. */
+export const forget = () => grids.clear();
 const gridAt = h => grids.get(h) || grids.set(h, new Uint8Array(W * H)).get(h);
 /** blocked(), for something standing h metres up (0: on the ground): upstairs there must also be a floor to stand on. */
 export const barred = (x, y, r, h = 0) => h ? blocked(x, y, r, h) || (h > 1.5 && Math.abs(floorAt(x, y, h, 0.5) - h) > 0.7) : blocked(x, y, r);

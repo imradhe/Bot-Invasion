@@ -2,10 +2,17 @@
 import * as THREE from 'three';
 import { blocked, outside, campus, segmentDistance } from './world.js';
 import { findPath, sees, walkable, nearestFree, barred } from './nav.js';
-import { makeActor } from './character.js';
-import { sound, rolling } from './audio.js';
+import { makeActor, CADENCE } from './character.js';
+import { sound, rolling, stomp } from './audio.js';
 
 export const BATON = { label: 'Cricket bat', damage: 24, cooldown: 0.45, range: 2.3 };
+/** Everything the weapons cheat hands you. speed: of what it fires. blast: how far round the hit reaches. stun: seconds. */
+export const ARSENAL = {
+  bat: BATON,
+  blaster: { label: 'Pulse blaster', damage: 30, cooldown: 0.22, speed: 45, range: 30, color: '#53e0ff' },
+  breaker: { label: 'Wall breaker', damage: 160, cooldown: 1.2, speed: 28, range: 30, blast: 5, color: '#ff9a3c' },
+  emp: { label: 'EMP grenade', damage: 0, cooldown: 1.5, speed: 16, range: 11, blast: 8, stun: 5, color: '#8f7bff' },
+};
 const REBUILD = 5; // seconds from a loss on the roads to the convoy that makes it good leaving the warehouse
 const KINDS = {
   yellow: { hp: 46,  speed: 5.4, walk: 1.8, height: 1.15, tint: '#ffd21f', damage: 10, reach: 1.6, windup: 0.28, rest: 0.6 },
@@ -189,6 +196,11 @@ const MARCH = 9, MARCH_TIME = 27; // on the way out from the factory: at least t
 export function createCombat(scene, player) {
   const bots = [], bolts = [], sparks = [], squads = [];
   let clock = 0; // seconds of patrolling, for the squads that keep time together
+  let frozen = false, pace = 1; // cheats: bots stopped dead, or everything of theirs slowed down
+  const allies = []; // a cheat: bots that walk with you and fight the others. Nothing can hurt them
+  let joined = false;
+  let armour = false, slowmo = 0; // a cheat: whatever touches you blows up, and you get to watch
+  const shots = []; // what your own weapons have fired
   let destroyed = 0, sightRange = SIGHT;
   // bots placed in bots.html replace the automatic patrols
   const marks = window.MAP.bots || [];
@@ -311,6 +323,7 @@ export function createCombat(scene, player) {
   function removeBot(b) { scene.remove(b.actor.object, b.ring, b.back, b.front); }
 
   function reset() {
+    dismiss();
     bots.forEach(removeBot); bots.length = 0; convoy.length = 0; due = REBUILD;
     bolts.forEach(b => scene.remove(b.m)); bolts.length = 0;
     waves.forEach(w => scene.remove(w.m)); waves.length = 0;
@@ -435,7 +448,51 @@ export function createCombat(scene, player) {
     }
   }
 
-  function updateBot(b, dt) {
+  // ---------- bots on your side ----------
+  function dismiss() { allies.forEach(a => scene.remove(a.actor.object)); allies.length = 0; }
+  function beside(a, n) { // out on your flanks, where they do not block the view
+    const back = [[-2.2, 0.4], [2.2, 0.4], [-3, -1.8]][n], sin = Math.sin(player.facing), cos = Math.cos(player.facing);
+    return { x: player.x - sin * back[1] + cos * back[0], y: player.y + cos * back[1] + sin * back[0] };
+  }
+  function recruit(n) {
+    const kind = SQUAD[n], K = KINDS[kind], actor = makeActor('robot', K.height, '#2fe07a');
+    scene.add(actor.object);
+    allies.push({ n, K, actor, x: player.x, y: player.y, h: player.h || 0, facing: 0, path: [], repath: 0, cool: 0, moving: 0 });
+  }
+  function march(dt) {
+    if (!joined) return;
+    if (!allies.length) SQUAD.forEach((_, n) => recruit(n));
+    for (const a of allies) {
+      // lost, or left on another floor: they turn up beside you again
+      if (!player.air && (Math.abs(a.h - (player.h || 0)) > 1.8 || distance(a, player) > 30)) {
+        const spot = beside(a, a.n), at = barred(spot.x, spot.y, 0.45, player.h) ? player : spot;
+        a.x = at.x; a.y = at.y; a.h = player.h || 0; a.path = [];
+      }
+      a.cool -= dt; a.moving = 0;
+      let foe = null, near = 20;
+      for (const b of bots) {
+        const d = distance(a, b);
+        if (b.state !== 'dead' && Math.abs(b.h - a.h) < 1.8 && d < near && distance(b, player) < 24 && sees(a, b)) { foe = b; near = d; }
+      }
+      const px = a.x, py = a.y;
+      if (foe && near > 1.7) go(a, foe, 5.5, dt);
+      else if (foe) {
+        a.facing = turnToward(a.facing, angleTo(a, foe), dt * 10);
+        if (a.cool <= 0) { a.cool = 0.9; sound('swing'); damage(foe, 18, a, 5); }
+      } else {
+        const spot = beside(a, a.n), far = distance(a, spot);
+        if (far > 0.6) go(a, spot, Math.min(9, 1 + far * 2), dt);
+      }
+      const speed = Math.hypot(a.x - px, a.y - py) / dt;
+      a.actor.pose(speed > 2.4 ? 'sprint' : speed > 0.2 ? 'walk' : 'idle', { armPose: a.cool > 0.55 ? 'attack-melee-right' : null });
+      a.actor.object.position.set(a.x, 0.08, -a.y); a.actor.object.rotation.y = a.facing;
+      a.actor.object.userData.level = a.h;
+      a.actor.update(dt);
+    }
+  }
+
+  // `dt` is the time that has passed, `world` how much of it the bots get
+  function updateBot(b, dt, world) {
     const h = b.K.height;
     // far away bots are not drawn or thought about; they just keep their place in the squad
     // a bot on a CCTV screen is drawn and keeps walking, however far off it is
@@ -454,9 +511,11 @@ export function createCombat(scene, player) {
     }
     if (b.state === 'dead') {
       b.actor.pose('die', { once: true }); b.actor.wheels(0, dt);
-      if (b.t < 0.8) b.actor.object.position.y -= dt * 1.2;
-      b.t -= dt;
-    } else {
+      const fall = dt * (slowmo > 0 ? 0.25 : 1);
+      if (b.t < 0.8) b.actor.object.position.y -= fall * 1.2;
+      b.t -= fall;
+    } else if (world) {
+      dt = world;
       if (b.stun > 0) { b.stun -= dt; b.moving = 0; } else think(b, dt);
       if (!barred(b.x + b.push.x * dt, b.y + b.push.y * dt, 0.45, b.h)) { b.x += b.push.x * dt; b.y += b.push.y * dt; }
       b.push.x *= Math.exp(-dt * 9); b.push.y *= Math.exp(-dt * 9);
@@ -468,7 +527,7 @@ export function createCombat(scene, player) {
         }
       }
       const arm = b.state === 'windup' ? (b.kind === 'blue' ? 'holding-right-shoot' : 'attack-melee-right')
-        : b.kind === 'blue' && b.state === 'chase' ? 'holding-right' : null;
+        : b.kind === 'blue' && b.state !== 'march' ? 'holding-right' : null; // gunners never swing their rifle
       // draw a little behind the thinking, so steps, shoves and turns come out rounded
       if (b.sx === undefined || Math.hypot(b.x - b.sx, b.y - b.sy) > 3) { b.sx = b.x; b.sy = b.y; b.sf = b.facing; b.pace = 0; }
       const k = 1 - Math.exp(-dt * 14), px = b.sx, py = b.sy;
@@ -480,12 +539,16 @@ export function createCombat(scene, player) {
       const gait = rolling ? 'idle' : b.running ? 'sprint' : b.pace > 0.2 ? 'walk' : 'idle';
       b.actor.wheels(rolling ? Math.max(0.1, b.pace) : 0, dt);
       const leap = b.slam && b.state === 'windup' ? 1 - b.t / SLAM.windup : 0; // 0 to 1 through the jump
-      b.actor.pose(leap ? 'jump' : gait, { once: !!leap, speed: gait === 'walk' ? b.pace / (h * 1.4) : gait === 'sprint' ? b.pace / (h * 2.8) : 1, armPose: leap ? null : arm });
+      b.gait = leap ? 'jump' : gait;
+      const beat = gait === 'walk' ? CADENCE.march : gait === 'sprint' ? CADENCE.charge : 0;
+      b.actor.pose(b.gait, { once: !!leap, armPose: leap ? null : arm, phase: !leap && beat ? clock * beat / 2 % 1 : null });
       b.actor.object.position.set(b.sx, 0.08 + Math.sin(Math.PI * leap) * 1.8, -b.sy);
       b.actor.object.rotation.x = 0; b.actor.object.rotation.order = 'YXZ'; if (rolling) b.actor.object.rotation.x = 0.16; // leaning into it
       b.actor.object.rotation.y = b.sf;
+    } else if (b.sx === undefined) { // frozen before it was ever drawn
+      b.sx = b.x; b.sy = b.y; b.sf = b.facing; b.pace = 0; b.actor.object.position.set(b.x, 0.08, -b.y); b.actor.object.rotation.y = b.facing;
     }
-    if (seen) b.actor.update(dt);
+    if (seen) b.actor.update(dt, world ? (b.state === 'dead' ? dt : world) : 0);
     b.ring.visible = b.state === 'windup' || b.state === 'alert';
     b.ring.material.color.set(b.state === 'alert' ? '#ffd23f' : '#ff3b30');
     b.ring.position.set(b.sx ?? b.x, 0.16, -(b.sy ?? b.y));
@@ -500,60 +563,137 @@ export function createCombat(scene, player) {
   }
 
   // ---------- the player's baton ----------
-  const gun = { cool: 0, swing: 0, armed: false };
+  const gun = { cool: 0, swing: 0, armed: false, kind: 'bat' };
   let onDeath = null;
   function attack() {
     if (!gun.armed || gun.cool > 0 || player.roll > 0) return;
+    const W = ARSENAL[gun.kind];
+    if (gun.kind !== 'bat') return shoot(W);
     gun.cool = BATON.cooldown; gun.swing = 0.35; sound('swing'); noise(player, 7);
     for (const b of bots) if (sameFloor(b) && distance(b, player) < BATON.range + (b.kind === 'red' ? 0.5 : 0) &&
         Math.cos(angleTo(player, b) - player.facing) > 0.35) damage(b, BATON.damage, player, 9);
   }
 
+  function shoot(W) {
+    gun.cool = W.cooldown; gun.swing = 0.25; sound('enemyShoot'); noise(player, 14);
+    // at whoever is nearest roughly where you face, or else straight ahead
+    let angle = player.facing, near = W.range;
+    for (const b of bots) {
+      const d = distance(player, b);
+      if (b.state !== 'dead' && sameFloor(b) && d < near && Math.cos(angleTo(player, b) - player.facing) > 0.9 && sees(player, b)) { near = d; angle = angleTo(player, b); }
+    }
+    const m = new THREE.Mesh(boltGeo, glow(W.color)), h = player.h || 0;
+    m.scale.setScalar(W.blast ? 2.4 : 1); m.rotation.y = angle; m.position.set(player.x, 1.1, -player.y); m.userData.level = h; scene.add(m);
+    shots.push({ W, m, x: player.x, y: player.y, h, vx: Math.sin(angle) * W.speed, vy: -Math.cos(angle) * W.speed, gone: 0 });
+  }
+  function land(s, hit) {
+    const W = s.W;
+    if (W.blast) {
+      burst(s.x, s.y, 1, W.color, 40, 10, s.h); sound('destroy');
+      for (const b of bots) if (b.state !== 'dead' && Math.abs(b.h - s.h) < 1.8 && distance(b, s) < W.blast) {
+        if (W.stun) { b.stun = W.stun; b.ring.visible = false; if (b.state === 'windup') { b.state = 'chase'; b.cool = 0.4; } burst(b.x, b.y, b.K.height * 0.6, W.color, 10, 3, b.h); }
+        else damage(b, W.damage, s, 14);
+      }
+    } else if (hit) damage(hit, W.damage, s, 5);
+    scene.remove(s.m);
+  }
+  function fly(dt) {
+    for (let i = shots.length - 1; i >= 0; i--) {
+      const s = shots[i];
+      let done = false, hit = null;
+      for (let step = 0; step < 4 && !done; step++) {
+        const dx = s.vx * dt / 4, dy = s.vy * dt / 4;
+        if (barred(s.x + dx, s.y + dy, 0.1, s.h)) done = true; // a wall: go off on this side of it
+        else {
+          s.x += dx; s.y += dy; s.gone += Math.hypot(dx, dy);
+          hit = bots.find(b => b.state !== 'dead' && Math.abs(b.h - s.h) < 1.8 && distance(b, s) < (b.kind === 'red' ? 1.1 : 0.75));
+          done = !!hit || s.gone >= s.W.range;
+        }
+      }
+      s.m.position.set(s.x, s.W.stun ? 1.1 + Math.sin(Math.PI * s.gone / s.W.range) * 2 : 1.1, -s.y); // the grenade is lobbed
+      if (done) { land(s, hit); shots.splice(i, 1); }
+    }
+  }
+  function zap() {
+    if (!armour || player.hp <= 0) return;
+    for (const b of bots) if (b.state !== 'dead' && sameFloor(b) && distance(b, player) < Math.max(1.6, b.kind === 'blue' ? 0 : b.K.reach)) {
+      damage(b, 1e4, player, 14); burst(b.x, b.y, b.K.height * 0.5, '#53e0ff', 50, 12, b.h); slowmo = 1.4;
+    }
+  }
+
   let watched = [];
+  // one stamp for each colour that comes down on this beat: louder the closer and the more of them there are
+  function footfalls(dt) {
+    for (const [gait, beat] of [['walk', CADENCE.march], ['sprint', CADENCE.charge]]) {
+      if (Math.floor(clock * beat) === Math.floor((clock - dt) * beat)) continue;
+      const heard = {};
+      for (const b of bots) {
+        if (b.gait !== gait || b.state === 'dead' || !sameFloor(b)) continue;
+        const d = distance(b, player);
+        if (d > 45) continue;
+        const h = heard[b.kind] ||= { near: 0, count: 0 };
+        h.near = Math.max(h.near, (1 - d / 45) ** 1.6); h.count++;
+      }
+      for (const [kind, h] of Object.entries(heard)) stomp(kind, h.near, h.count);
+    }
+  }
   function update(dt, firing) {
-    gun.cool -= dt; gun.swing -= dt; clock += dt;
-    for (const q of squads) {
+    gun.cool -= dt; gun.swing -= dt;
+    slowmo -= dt;
+    const slow = slowmo > 0 ? 0.25 : 1, world = frozen ? 0 : dt * pace * slow;
+    clock += world;
+    for (const q of world ? squads : []) {
       const crew = bots.filter(b => b.squad === q && b.state !== 'dead');
       if (!crew.length) continue;
       // the squad moves along its beat only while none of it is busy; replacements still on their way catch it up
       if (crew.some(b => b.state === 'patrol') && crew.every(b => b.state === 'patrol' || b.state === 'march')) {
-        if (q.radius) roam(q, dt);
-        else if (q.posts) q.s += dt;
+        if (q.radius) roam(q, world);
+        else if (q.posts) q.s += world;
         else {
-        q.s += q.way * PACE * dt;
+        q.s += q.way * PACE * world;
         if (q.s >= q.points.length - 1) { q.s = q.points.length - 1; q.way = -1; }
         if (q.s <= 0) { q.s = 0; q.way = 1; }
         }
       }
     }
-    dispatch(dt);
+    if (world) dispatch(world);
     if (firing) attack();
-    spread(dt);
+    if (world) spread(world);
 
-    for (const b of bots) updateBot(b, dt);
+    for (const b of bots) updateBot(b, dt, world);
+    fly(dt * slow);
+    zap();
+    march(dt);
+    if (world) footfalls(world);
     // you hear replacements coming on their wheels from 100 m off, swelling gently
     const closest = bots.reduce((m, b) => b.state === 'march' ? Math.min(m, distance(b, player)) : m, 100);
-    rolling((1 - closest / 100) ** 1.3);
+    rolling(Math.max(world ? (1 - closest / 100) ** 1.3 : 0, player.wheeling || 0)); // yours, if you are on wheels
     for (let i = bots.length - 1; i >= 0; i--) if (bots[i].state === 'dead' && bots[i].t <= 0) { removeBot(bots[i]); bots.splice(i, 1); }
 
     for (let i = bolts.length - 1; i >= 0; i--) {
       const s = bolts[i];
-      for (let step = 0; step < 4 && s.life > 0; step++) { // small steps so a bolt cannot jump through anything
-        s.x += s.vx * dt / 4; s.y += s.vy * dt / 4;
+      for (let step = 0; world && step < 4 && s.life > 0; step++) { // small steps so a bolt cannot jump through anything
+        s.x += s.vx * world / 4; s.y += s.vy * world / 4;
         if (player.hp > 0 && distance(player, s) < 0.55 && player.roll <= 0) { s.life = 0; player.hit(s.damage, s); }
         if (s.life > 0 && barred(s.x, s.y, 0.1, s.h)) { s.life = 0; burst(s.x, s.y, 1, '#cfd8dc', 5, 2, s.h); }
       }
-      s.life -= dt; s.m.position.set(s.x, 1, -s.y);
+      s.life -= world; s.m.position.set(s.x, 1, -s.y);
       if (s.life <= 0) { scene.remove(s.m); bolts.splice(i, 1); }
     }
     for (let i = sparks.length - 1; i >= 0; i--) {
       const s = sparks[i];
-      s.life -= dt; s.v.y -= 14 * dt; s.m.position.addScaledVector(s.v, dt);
+      const t = dt * slow;
+      s.life -= t; s.v.y -= 14 * t; s.m.position.addScaledVector(s.v, t);
       if (s.life <= 0) { scene.remove(s.m); sparks.splice(i, 1); }
     }
   }
 
   return { watch: points => watched = points,
+    allies,
+    set frozen(on) { frozen = on; },
+    set pace(n) { pace = n; },
+    set armour(on) { armour = on; },
+    set joined(on) { joined = on; if (!on) dismiss(); },
     bots, squads, gun, update, attack, reset,
     get streets() { return squadsOnStreets; },
     get destroyed() { return destroyed; },

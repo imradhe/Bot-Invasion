@@ -28,6 +28,8 @@
   #panel[data-item] > :not(#who):not(#room-name):not(#item-kind):not(#delete){display:none}
   #panel[data-item] #room-name{display:inline-block}
   #radius{width:220px}
+  #panel[data-chit] > :not(#who):not(#chit-pick):not(#delete){display:none}
+  #panel:not([data-chit]) #chit-pick{display:none}
 </style>
 </head>
 <body>
@@ -46,6 +48,7 @@
   <button data-tool="key">★ Key room (K)</button>
   <button data-tool="door">🚪 Door (O)</button>
   <button data-tool="item">◆ Items (I)</button>
+  <button data-tool="chit">📜 Chits (C)</button>
   <button id="undo">Undo (⌘Z)</button>
   <button id="clear">Remove all</button>
   <button id="save" class="save">Save to game (⌘S)</button>
@@ -53,6 +56,7 @@
 </header>
 <header id="panel">
   <b id="who"></b>
+  <select id="chit-pick"></select>
   <input id="room-name" placeholder="Name this room" maxlength="60" size="34">
   <select id="item-kind"><option>story</option><option>dog</option><option>part</option><option>rare</option><option>cctv</option><option>boss</option><option>start</option></select>
   <span>Movement:</span>
@@ -68,12 +72,13 @@
   <button id="cafe" title="Moves the CIE Cafe to the middle of the floor you are looking at">Bring CIE Cafe here</button>
 </header>
 <canvas id="c"></canvas>
-<footer><b>Select</b> (V): click a bot or squad, or drag a box; Shift adds. It never moves anything. <b>Move</b> (M): drag bots (a squad moves together, Alt-drag moves one) or drag the white handle. <b>Individual</b> (1–3): click to place; it can stand, roam a circle or walk a line. <b>Patrol squad</b> (4): 2 yellow + 1 blue on a line; click, or drag to draw it. <b>Guard squad</b> (5): 2 yellow + 2 blue + 1 red in a circle. <b>Blockade</b> (B): click a road to close it across its whole width, or drag to draw your own. <b>Access</b> (A): click a road or building to close or open it (green is open, red is closed); drag to do several. <b>Key room</b> (K): on a floor map, click a room to mark it and give it a name; Delete or right-click unmarks. <b>Door</b> (O): on a floor map, drag across a doorway to put a door there (green); click yours and Delete to remove it. Right-click a built-in door (orange) to take it out, again to put it back. <b>Items</b> (I): numbered dots are story items, dogs, parts, rare finds and cameras; squares are canteens. Drag to move, double-click to add one, rename it or change its kind above the map, Delete removes. Right-click removes, Esc deselects, scroll zooms, Space or right-drag pans.</footer>
+<footer><b>Select</b> (V): click a bot or squad, or drag a box; Shift adds. It never moves anything. <b>Move</b> (M): drag bots (a squad moves together, Alt-drag moves one) or drag the white handle. <b>Individual</b> (1–3): click to place; it can stand, roam a circle or walk a line. <b>Patrol squad</b> (4): 2 yellow + 1 blue on a line; click, or drag to draw it. <b>Guard squad</b> (5): 2 yellow + 2 blue + 1 red in a circle. <b>Blockade</b> (B): click a road to close it across its whole width, or drag to draw your own. <b>Access</b> (A): click a road or building to close or open it (green is open, red is closed); drag to do several. <b>Key room</b> (K): on a floor map, click a room to mark it and give it a name; Delete or right-click unmarks. <b>Door</b> (O): on a floor map, drag across a doorway to put a door there (green); click yours and Delete to remove it. Right-click a built-in door (orange) to take it out, again to put it back. <b>Items</b> (I): numbered dots are story items, dogs, parts, rare finds and cameras; squares are canteens. Drag to move, double-click to add one, rename it or change its kind above the map, Delete removes. <b>Chits</b> (C): the cheat code notes. Drag to move; pick one in the list to jump to it, or choose a map and double-click to put it there; Delete takes it out of the game. Outdoors it snaps onto a dustbin (green rings). Right-click removes, Esc deselects, scroll zooms, Space or right-drag pans.</footer>
 <script src="map.js"></script>
 <script type="module">
 import { createMap } from './src/map2d.js';
-import { buildingList, isOpen, inRings, roadKey } from './src/access.js';
+import { buildingList, isOpen, inRings, roadKey, CHEAT_OPENS } from './src/access.js';
 import { floorPlans } from './src/floors.js';
+import { CODES } from './src/cheats.js';
 const $ = id => document.getElementById(id);
 const M = window.MAP;
 const COLOR = { yellow: '#ffd21f', blue: '#2f7bff', red: '#ff2a1a' };
@@ -94,7 +99,7 @@ function upgrade() {
 }
 const upgraded = upgrade();
 if (upgraded) { dirty = true; note = `${upgraded} older squads or bots were updated to the new types. Check them, then Save.`; }
-const keep = () => history.push(JSON.stringify({ bots, shelf, bars, access, keys, items, canteens, doors, noDoors, level: level && [level.in, level.f] }));
+const keep = () => history.push(JSON.stringify({ bots, shelf, bars, access, keys, items, canteens, chits, doors, noDoors, level: level && [level.in, level.f] }));
 // doors you have placed, { in, f, a: [x, y], b: [x, y] }, and built-in ones you have taken out, { in, f, at: [x, y] }
 let doors = structuredClone(M.places.doors || []), noDoors = structuredClone(M.places.noDoors || []), door = null;
 const doorsHere = () => level ? doors.filter(d => d.in === level.in && d.f === level.f) : [];
@@ -132,12 +137,39 @@ let access = structuredClone(M.places.access || { buildings: {}, roads: [] }), b
 let level = null, shelf = [], plans = [];
 // everything placed for the story, and the canteens
 let items = structuredClone(M.places.items || []), canteens = structuredClone(M.places.canteens || []), thing = null, over = null, moving = null;
+// the cheat code chits, one to a code: { code, at: [x, y], in, f, h }. chosen: the one a double-click will put down
+let chits = structuredClone(M.places.chits || []), chosen = Object.keys(CODES)[0];
+const chitsHere = () => chits.filter(o => level ? o.in === level.in && o.f === level.f : !o.in);
+/** Outdoors a chit dropped near a dustbin goes onto it. */
+const onBin = p => !level && (M.places.bins || []).find(b => Math.hypot(b[0] - p[0], b[1] - p[1]) < 3) || p;
+const whereIs = o => !o ? 'not placed' : !o.in ? 'outdoors' : plans.find(p => p.in === o.in && p.f === o.f)?.name || 'in a closed building';
+function drawChits(g, to) {
+  g.fillStyle = '#0b0f1455'; g.fillRect(0, 0, g.canvas.width, g.canvas.height);
+  g.strokeStyle = '#7ee0a0'; g.lineWidth = 2;
+  for (const b of level ? [] : M.places.bins || []) { g.beginPath(); g.arc(...to(b), 5, 0, 7); g.stroke(); }
+  g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = 'bold 11px system-ui';
+  for (const o of chitsHere()) {
+    const [x, y] = to(o.at), word = CODES[o.code]?.[0] || o.code, w = g.measureText(word).width + 10;
+    g.fillStyle = o === thing ? '#ffd23f' : '#fff'; g.strokeStyle = '#000'; g.lineWidth = o === thing ? 3 : 1.5;
+    g.beginPath(); g.rect(x - w / 2, y - 9, w, 18); g.fill(); g.stroke(); g.fillStyle = '#000'; g.fillText(word, x, y + 0.5);
+  }
+  g.textBaseline = 'alphabetic';
+}
+/** Go to where a chit is, or make ready to put it down. */
+function pickChit(code) {
+  chosen = code;
+  const o = chits.find(c => c.code === code), plan = o?.in ? plans.find(p => p.in === o.in && p.f === o.f) : null;
+  if (o && (!o.in || plan)) { showMap(plan); thing = o; map.view.x = o.at[0]; map.view.y = o.at[1]; map.view.k = Math.max(map.view.k, 4); }
+  else { thing = null; note = o ? 'Its building is closed: open it with Access, or double-click somewhere else to move it.' : 'Pick a map, then double-click where it should be.'; }
+  map.paint();
+}
 const COLOURS = { start: '#ffffff', story: '#ffd21f', dog: '#c98a4b', part: '#35d0c0', rare: '#c77dff', cctv: '#ff5d8f', boss: '#ff3b30' };
 const itemsHere = () => items.filter(o => o.id !== 70).filter(o => level ? o.in === level.in && o.f === level.f : !o.in);
 const spotOf = o => o.at || [o.x, o.y]; // canteens keep x and y
 // canteens indoors (the CIE Cafe) show on their own floor
 const canteensHere = () => canteens.filter(c => level ? c.in === level.in && c.f === level.f : !c.in);
-const thingsHere = () => [...itemsHere(), ...canteensHere()];
+const thingsHere = () => tool === 'chit' ? chitsHere() : [...itemsHere(), ...canteensHere()];
+const placing = () => tool === 'item' || tool === 'chit';
 /** An indoor canteen takes its story item, its star and its guards with it. */
 function follow(c, from) {
   if (!c.in) return;
@@ -156,8 +188,9 @@ function bringCafe() {
   Object.assign(c, { in: level.in, f: level.f, h: level.h }); follow(c, from);
   tool = 'item'; thing = c; changed();
 }
-function removeThing(o) { if (!o.at) return; keep(); items = items.filter(i => i !== o); if (thing === o) thing = null; over = null; changed(); }
+function removeThing(o) { if (!o.at) return; keep(); items = items.filter(i => i !== o); chits = chits.filter(c => c !== o); if (thing === o) thing = null; over = null; changed(); }
 function drawItems(g, to) {
+  if (tool === 'chit') return drawChits(g, to);
   if (tool === 'item') { g.fillStyle = '#0b0f1455'; g.fillRect(0, 0, g.canvas.width, g.canvas.height); } // bots step back
   g.textAlign = 'center'; g.textBaseline = 'middle';
   for (const o of thingsHere()) {
@@ -193,7 +226,7 @@ function showMap(l) {
 /** The list of maps follows which buildings are open. */
 let listed = '';
 function listMaps() {
-  const open = buildings.filter(b => b.interior && isOpen(b, access)), signature = open.map(b => b.key).join();
+  const open = buildings.filter(b => b.interior && (isOpen(b, access) || CHEAT_OPENS.includes(b.key))), signature = open.map(b => b.key).join();
   if (signature !== listed) {
     listed = signature; plans = floorPlans({ floors, world }, open);
     $('level').replaceChildren(new Option('Campus (outdoors)', ''), ...plans.map(p => new Option(p.name, `${p.in}|${p.f}`)));
@@ -320,7 +353,7 @@ const map = createMap($('c'), (g, to, view) => {
   }
   if (level) drawDoors(g, to, view);
   drawItems(g, to);
-  for (const k of tool === 'item' ? [] : keysHere()) { // the stars step aside for the item dots
+  for (const k of placing() ? [] : keysHere()) { // the stars step aside for the item dots
     const [x, y] = to(k.at);
     g.font = 'bold 20px system-ui'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = k === keyRoom ? '#fff' : '#ffd21f'; g.strokeStyle = '#000'; g.lineWidth = 3; g.strokeText('★', x, y); g.fillText('★', x, y);
     g.font = 'bold 12px system-ui'; g.strokeText(k.name, x, y + 17); g.fillText(k.name, x, y + 17); g.textBaseline = 'alphabetic';
@@ -365,7 +398,18 @@ function panel() {
   $('panel').toggleAttribute('data-empty', !last && !bar);
   $('panel').toggleAttribute('data-wall', !!bar);
   $('panel').toggleAttribute('data-room', !!keyRoom);
-  $('panel').toggleAttribute('data-item', !!thing);
+  $('panel').toggleAttribute('data-item', !!thing && tool !== 'chit');
+  $('panel').toggleAttribute('data-chit', tool === 'chit');
+  if (tool === 'chit') {
+    for (const a of ['data-empty', 'data-wall', 'data-room']) $('panel').removeAttribute(a);
+    if (thing?.code) chosen = thing.code; else thing = null;
+    $('chit-pick').replaceChildren(...Object.entries(CODES).map(([code, [word, , about]]) => new Option(`${word} · ${about.split('.')[0]} · ${whereIs(chits.find(c => c.code === code))}`, code)));
+    $('chit-pick').value = chosen; $('delete').style.display = thing ? '' : 'none';
+    $('who').textContent = 'Cheat chit';
+    return;
+  }
+  $('delete').style.display = '';
+  if (thing?.code) thing = null; // a chit is only held with the Chits tool
   if (thing) {
     $('panel').removeAttribute('data-empty'); $('panel').removeAttribute('data-wall');
     const menu = list => list.map(m => `${m.name} ₹${m.price}`).join(', ');
@@ -417,7 +461,7 @@ const changed = () => {
   dirty = true; note = ''; map.paint();
 };
 function undo() { if (!history.length) return; const was = JSON.parse(history.pop());
-  ({ bots, shelf, bars, access, keys, items, canteens, doors, noDoors } = was); keyRoom = thing = over = door = null;
+  ({ bots, shelf, bars, access, keys, items, canteens, chits, doors, noDoors } = was); keyRoom = thing = over = door = null;
   level = was.level && plans.find(p => p.in === was.level[0] && p.f === was.level[1]) || null;
   picked.clear(); bar = null; changed(); }
 const select = (list, add) => { door = null; bar = null; keyRoom = null; thing = null; if (!add) picked.clear(); for (const b of list) picked.add(b); note = ''; map.paint(); };
@@ -486,7 +530,7 @@ let seen = onDisk();
 // the published site cannot write files: there, saving downloads map.js for you to put in the project
 const local = ['127.0.0.1', 'localhost'].includes(location.hostname);
 function download() {
-  const data = { ...M, places: { ...M.places, blockades: bars, access, keyRooms: keys, items, canteens, doors, noDoors }, bots: [...shelf, ...bots] };
+  const data = { ...M, places: { ...M.places, blockades: bars, access, keyRooms: keys, items, canteens, chits, doors, noDoors }, bots: [...shelf, ...bots] };
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob(['// Campus map from OpenStreetMap, (c) OpenStreetMap contributors, ODbL. Via github.com/jupist/iiith3d. Edited with editor.html.\nwindow.MAP=' + JSON.stringify(data) + ';\n'], { type: 'text/javascript' }));
   a.download = 'map.js'; a.click(); URL.revokeObjectURL(a.href);
@@ -496,8 +540,8 @@ async function save() {
   if (!local) return download();
   const [was, is] = [await seen, await onDisk()];
   if (was && is && was !== is) { note = 'NOT saved: the map changed since you opened this page. Reload the page first, so nothing gets erased.'; return map.paint(); }
-  const res = await fetch('/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...M, places: { ...M.places, blockades: bars, access, keyRooms: keys, items, canteens, doors, noDoors }, bots: [...shelf, ...bots] }) }).catch(() => null);
-  if (res?.ok) { seen = onDisk(); M.bots = structuredClone([...shelf, ...bots]); M.places.blockades = structuredClone(bars); M.places.access = structuredClone(access); M.places.keyRooms = structuredClone(keys); M.places.items = structuredClone(items); M.places.canteens = structuredClone(canteens); M.places.doors = structuredClone(doors); M.places.noDoors = structuredClone(noDoors); dirty = false; note = `Saved ${shelf.length + bots.length} bots, ${bars.length} blockades and the access changes. Reload the game to see them.`; }
+  const res = await fetch('/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...M, places: { ...M.places, blockades: bars, access, keyRooms: keys, items, canteens, chits, doors, noDoors }, bots: [...shelf, ...bots] }) }).catch(() => null);
+  if (res?.ok) { seen = onDisk(); M.bots = structuredClone([...shelf, ...bots]); M.places.blockades = structuredClone(bars); M.places.access = structuredClone(access); M.places.keyRooms = structuredClone(keys); M.places.items = structuredClone(items); M.places.canteens = structuredClone(canteens); M.places.chits = structuredClone(chits); M.places.doors = structuredClone(doors); M.places.noDoors = structuredClone(noDoors); dirty = false; note = `Saved ${shelf.length + bots.length} bots, ${bars.length} blockades and the access changes. Reload the game to see them.`; }
   else note = 'NOT saved. Restart the server: python3 tools/editor_server.py';
   map.paint();
 }
@@ -509,7 +553,13 @@ $('clear').onclick = () => {
   if (!confirm(level ? `Remove every marker on ${level.name}?` : 'Remove every outdoor marker and blockade?')) return;
   keep(); bots = []; if (!level) bars = []; bar = null; keyRoom = null; picked.clear(); changed();
 };
+$('chit-pick').onchange = e => { e.target.blur(); pickChit(e.target.value); };
 $('c').addEventListener('dblclick', e => {
+  if (tool === 'chit') { // put the chosen chit here, taking it from wherever it was
+    keep(); chits = chits.filter(c => c.code !== chosen);
+    thing = { code: chosen, at: onBin(at(e)), ...(level ? { in: level.in, f: level.f, h: level.h } : {}) };
+    chits.push(thing); return changed();
+  }
   if (tool !== 'item' || thingsHere().some(o => under(e, spotOf(o)))) return;
   keep(); thing = { id: Math.max(0, ...items.map(i => i.id)) + 1, kind: 'story', label: 'New item', at: at(e), ...(level ? { in: level.in, f: level.f, h: level.h } : {}) };
   items.push(thing); changed();
@@ -529,7 +579,7 @@ $('radius').onpointerdown = keep;
 $('radius').oninput = e => { setRadius(+e.target.value); changed(); };
 addEventListener('keydown', e => {
   if (e.target === $('room-name')) { if (e.key === 'Enter' || e.key === 'Escape') e.target.blur(); if (!e.metaKey && !e.ctrlKey) return; }
-  const t = { v: 'select', m: 'move', i: 'item', ...(level ? { k: 'key', ...(floors[level.in] ? { o: 'door' } : {}) } : { b: 'block', a: 'access' }), 1: 'yellow', 2: 'blue', 3: 'red', 4: 'patrol', 5: 'guard' }[e.key.toLowerCase()], key = e.key.toLowerCase();
+  const t = { v: 'select', m: 'move', i: 'item', ...(level ? { k: 'key', ...(floors[level.in] ? { o: 'door' } : {}) } : { b: 'block', a: 'access' }), c: 'chit', 1: 'yellow', 2: 'blue', 3: 'red', 4: 'patrol', 5: 'guard' }[e.key.toLowerCase()], key = e.key.toLowerCase();
   if ((e.metaKey || e.ctrlKey) && key === 'z') { e.preventDefault(); return undo(); }
   if ((e.metaKey || e.ctrlKey) && key === 's') { e.preventDefault(); return save(); }
   if ((e.metaKey || e.ctrlKey) && key === 'd') { e.preventDefault(); return duplicate(); }
@@ -563,7 +613,7 @@ canvas.addEventListener('contextmenu', e => e.preventDefault());
 canvas.addEventListener('pointerdown', e => {
   e.preventDefault();
   document.activeElement?.blur?.(); // or Space would press the last button clicked
-  if (tool === 'item' && !space && (e.button === 0 || e.button === 2)) {
+  if (placing() && !space && (e.button === 0 || e.button === 2)) {
     const found = thingsHere().find(o => under(e, spotOf(o)));
     if (e.button === 2) return found && removeThing(found);
     picked.clear(); keyRoom = null; bar = null; thing = found || null;
@@ -608,8 +658,8 @@ canvas.addEventListener('pointermove', e => {
   if (drawing) { rubber = [drawing, onWall(at(e))]; return map.paint(); }
   canvas.classList.toggle('over', !!(hit(e) || hitBar(e)));
   if (brush) return paintAccess(e);
-  if (moving) { const p = at(e); if (moving.at) moving.at = p; else { const from = [moving.x, moving.y]; [moving.x, moving.y] = p; follow(moving, from); } dirty = true; return map.paint(); }
-  if (tool === 'item') { const o = thingsHere().find(o => under(e, spotOf(o))) || null; if (o !== over) { over = o; map.paint(); } }
+  if (moving) { const p = at(e); if (moving.at) moving.at = moving.code ? onBin(p) : p; else { const from = [moving.x, moving.y]; [moving.x, moving.y] = p; follow(moving, from); } dirty = true; return map.paint(); }
+  if (placing()) { const o = thingsHere().find(o => under(e, spotOf(o))) || null; if (o !== over) { over = o; map.paint(); } }
   if (tool === 'key' && level) { const room = roomAt(at(e)); if (room !== hover) { hover = room; map.paint(); } }
   if (!press) return;
   if (!press.moved && Math.hypot(e.offsetX - press.x, e.offsetY - press.y) < 4) return;
