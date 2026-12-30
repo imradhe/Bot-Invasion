@@ -37,3 +37,43 @@ const SOUNDS = {
   clear: () => [0, 1, 2].forEach(i => setTimeout(() => tone('triangle', 520 * (1 + i * 0.25), 520 * (1 + i * 0.25), 0.18, 0.09), i * 110)),
 };
 export function sound(name) { if (ac && level()) SOUNDS[name](); }
+
+// the wheels of bots rolling out from the factory: the smooth hum of an electric car, running all the time
+let wheels = null;
+function motor(ac, to) {
+  const gain = ac.createGain(), road = ac.createBufferSource(), low = ac.createBiquadFilter(), air = ac.createGain();
+  gain.gain.value = 0;
+  // most of it arrives as a wash from all round: a two second tail, different in each ear
+  const room = ac.createConvolver(), dry = ac.createGain(), wet = ac.createGain();
+  const tail = ac.createBuffer(2, ac.sampleRate * 2, ac.sampleRate);
+  for (let c = 0; c < 2; c++) { const d = tail.getChannelData(c); for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / d.length) ** 3; }
+  room.buffer = tail; dry.gain.value = 0.35; wet.gain.value = 0.9;
+  gain.connect(dry).connect(to); gain.connect(room).connect(wet).connect(to);
+  // a low hum in whole steps, so nothing beats or buzzes
+  const tones = [[1, 0.35], [2, 0.06]].map(([times, loud]) => {
+    const o = ac.createOscillator(), g = ac.createGain();
+    o.type = 'sine'; o.frequency.value = 90 * times; g.gain.value = loud;
+    o.connect(g).connect(gain); o.start();
+    return { o, times };
+  });
+  // mostly the soft rush of tyres
+  const buffer = ac.createBuffer(1, ac.sampleRate * 3, ac.sampleRate), data = buffer.getChannelData(0);
+  for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+  road.buffer = buffer; road.loop = true; low.type = 'lowpass'; low.frequency.value = 450; low.Q.value = 0.3; air.gain.value = 0.7;
+  road.connect(low).connect(air).connect(gain); road.start();
+  return {
+    /** Glide towards a loudness and pitch: never a jump. */
+    set(near, t) {
+      gain.gain.setTargetAtTime(0.14 * near, t, 0.6);
+      for (const { o, times } of tones) o.frequency.setTargetAtTime((85 + 95 * near) * times, t, 0.6); // vroom: up as they come, down as they go
+    },
+  };
+}
+/** `near` from 0 (none about) to 1 (on top of you). Call every frame: it dies away by itself when the calls stop. */
+export function rolling(near) {
+  if (!ac || (!wheels && !(near > 0))) return;
+  wheels ||= motor(ac, out);
+  wheels.set(near, ac.currentTime);
+  clearTimeout(wheels.off);
+  wheels.off = setTimeout(() => wheels.set(0, ac.currentTime), 300);
+}

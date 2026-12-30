@@ -23,6 +23,8 @@ const bat = new THREE.Group();
   if (axis === 'z') model.rotation.y = -Math.PI / 2;
   bat.add(model);
 }
+const TYRE = new THREE.MeshStandardMaterial({ color: '#15171b', roughness: 0.8 });
+const SPOKE = new THREE.MeshBasicMaterial({ color: '#53e0ff' });
 const WEAPONS = { blaster: blaster.scene, scatter, baton: baton.scene, bat };
 
 /** kind: 'hero' | 'robot'. Legs and body follow play(), the weapon arm can follow arm(). */
@@ -55,6 +57,25 @@ export function makeActor(kind, height, tint, silhouette = false) {
     const torso = model.getObjectByName('torso'), mark = badge(height * 0.09);
     mark.position.set(0, height * 0.28, height * 0.182); object.add(mark);
     if (torso) { object.updateMatrixWorld(true); torso.attach(mark); }
+  }
+  // wheels on the outside of each foot, only out for the run from the factory
+  const wheels = [], radius = height * 0.12;
+  if (kind === 'robot') {
+    object.updateMatrixWorld(true);
+    for (const [name, side] of [['leg-left', 1], ['leg-right', -1]]) {
+      const leg = model.getObjectByName(name);
+      if (!leg) continue;
+      const at = leg.getWorldPosition(new THREE.Vector3()), hub = new THREE.Group(), spin = new THREE.Group();
+      const tyre = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, height * 0.09, 18).rotateZ(Math.PI / 2), TYRE);
+      spin.add(tyre);
+      for (const turn of [0, Math.PI / 2]) { // spokes, so you can see it turn
+        const spoke = new THREE.Mesh(new THREE.BoxGeometry(height * 0.1, radius * 1.5, radius * 0.24), SPOKE);
+        spoke.rotation.x = turn; spin.add(spoke);
+      }
+      hub.add(spin); hub.position.set((Math.sign(at.x) || side) * (Math.abs(at.x) + height * 0.11), radius, 0);
+      hub.visible = false; object.add(hub); object.updateMatrixWorld(true); leg.attach(hub);
+      wheels.push({ hub, spin });
+    }
   }
 
   const mixer = new THREE.AnimationMixer(model);
@@ -108,6 +129,10 @@ export function makeActor(kind, height, tint, silhouette = false) {
       hand.add(held);
     },
     flash() { flashing = 0.12; },
+    /** Wheels out (turning at `speed` metres a second) or folded away. */
+    wheels(speed, dt) {
+      for (const w of wheels) { w.hub.visible = speed > 0; w.spin.rotation.x += speed / radius * dt; }
+    },
     update(dt) {
       flashing -= dt;
       for (const m of materials) m.emissive.setScalar(flashing > 0 ? 0.8 : 0);

@@ -213,7 +213,8 @@ function toCheckpoint() {
 }
 $('go').onclick = () => {
   unlockAudio();
-  if (newGame) { newGame = false; return playPrologue(); }
+  // the mouse is taken on this first click, so it is already looking around when you land
+  if (newGame) { newGame = false; lock(); return playPrologue(); }
   if (queue.length) { const c = queue.shift(); $('go').blur(); return show(c.title, c.text, c.button, c.bare, c.award); }
   if (timeUp) {
     timeUp = false; story.retry(); clock.time = story.time / 24;
@@ -232,6 +233,7 @@ function playPrologue() {
     const h = floorAt(START.x, START.y);
     Object.assign(player, START, { h: h + 1.6, shown: h + 1.6, lift: 0, air: true });
     drop = h; landing = 0.9; paused = false; idle = 0; aim(); follow(0, true);
+    if (navigator.userActivation?.isActive) lock(); // let go during the film: the key that skipped it takes it back
   });
 }
 const view = { yaw: 0, pitch: 0.34, distance: 8 };
@@ -332,6 +334,7 @@ addEventListener('keydown', e => {
   if (e.code === 'KeyP' || e.code === 'Escape') return !paused ? show('Paused', '', 'Resume') : $('go').click();
   if (canteen.open) return canteen.key(code);
   if (paused || player.hp <= 0) return;
+  lock(); // should the mouse have got loose, any key takes it back
   if (story.reading) return ['KeyF', 'Enter', 'Space'].includes(code) && !e.repeat ? story.closeBook() : undefined;
   if (code === 'KeyE' && !e.repeat) return atMess() && story.kiosk() ? undefined : canteen.enter();
   if (code === 'KeyL') return openLocator();

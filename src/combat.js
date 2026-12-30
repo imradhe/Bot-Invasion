@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { blocked, outside, campus, segmentDistance } from './world.js';
 import { findPath, sees, walkable, nearestFree, barred } from './nav.js';
 import { makeActor } from './character.js';
-import { sound } from './audio.js';
+import { sound, rolling } from './audio.js';
 
 export const BATON = { label: 'Cricket bat', damage: 24, cooldown: 0.45, range: 2.3 };
 const REBUILD = 5; // seconds from a road squad being wiped out to its replacement leaving the factory
@@ -411,7 +411,7 @@ export function createCombat(scene, player) {
       b.sx = undefined; b.ring.visible = b.back.visible = b.front.visible = false; return;
     }
     if (b.state === 'dead') {
-      b.actor.pose('die', { once: true });
+      b.actor.pose('die', { once: true }); b.actor.wheels(0, dt);
       if (b.t < 0.8) b.actor.object.position.y -= dt * 1.2;
       b.t -= dt;
     } else {
@@ -434,9 +434,12 @@ export function createCombat(scene, player) {
       b.sf += Math.atan2(Math.sin(b.facing - b.sf), Math.cos(b.facing - b.sf)) * (1 - Math.exp(-dt * 12));
       b.pace += (Math.hypot(b.sx - px, b.sy - py) / dt - b.pace) * (1 - Math.exp(-dt * 8));
       b.running = b.pace > (b.running ? 1.8 : 2.4);
-      const gait = b.running ? 'sprint' : b.pace > 0.2 ? 'walk' : 'idle';
+      const rolling = b.state === 'march'; // coming out from the factory, on wheels
+      const gait = rolling ? 'idle' : b.running ? 'sprint' : b.pace > 0.2 ? 'walk' : 'idle';
+      b.actor.wheels(rolling ? Math.max(0.1, b.pace) : 0, dt);
       b.actor.pose(gait, { speed: gait === 'walk' ? b.pace / (h * 1.4) : gait === 'sprint' ? b.pace / (h * 2.8) : 1, armPose: arm });
       b.actor.object.position.set(b.sx, 0.08, -b.sy);
+      b.actor.object.rotation.x = 0; b.actor.object.rotation.order = 'YXZ'; if (rolling) b.actor.object.rotation.x = 0.16; // leaning into it
       b.actor.object.rotation.y = b.sf;
     }
     if (seen) b.actor.update(dt);
@@ -484,6 +487,9 @@ export function createCombat(scene, player) {
     if (firing) attack();
 
     for (const b of bots) updateBot(b, dt);
+    // you hear replacements coming on their wheels from 100 m off, swelling gently
+    const closest = bots.reduce((m, b) => b.state === 'march' ? Math.min(m, distance(b, player)) : m, 100);
+    rolling((1 - closest / 100) ** 1.3);
     for (let i = bots.length - 1; i >= 0; i--) if (bots[i].state === 'dead' && bots[i].t <= 0) { removeBot(bots[i]); bots.splice(i, 1); }
 
     for (let i = bolts.length - 1; i >= 0; i--) {
