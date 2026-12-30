@@ -16,7 +16,10 @@ import { createCCTV } from './cctv.js';
 import { createDoors } from './doors.js';
 import { createFactory } from './factory.js';
 import { furnishOffice } from './rooms.js';
+import { furnishPrintLab } from './printlab.js';
 import { createLocator } from './locator.js';
+import { createBlackout } from './blackout.js';
+import { createForge } from './forge.js';
 import { nearestFree, forget } from './nav.js';
 import { roadKey } from './access.js';
 import { createStory } from './story.js';
@@ -200,15 +203,20 @@ function openCCTV() {
   firing = aiming = false; Object.keys(keys).forEach(k => keys[k] = false);
   cctv.show(lock); document.exitPointerLock?.();
 }
-function show(title, text, button, bare, award) {
-  cctv.close(false); locator.stop();
+// a card with `auto` has no button: it goes by itself, or at Enter, Space, Esc or F
+const SHOWN = 4500;
+let leaving = 0;
+function show(title, text, button, bare, award, auto) {
+  cctv.close(false); locator.stop(); clearTimeout(leaving);
+  $('menu').classList.toggle('auto', !!auto);
+  if (auto) leaving = setTimeout(() => $('go').click(), SHOWN);
   $('menu').classList.toggle('award', !!award); document.body.classList.toggle('watching', !!award);
   if (award) { locator.award(award); $('menu').dataset.tag = award === 'locator' ? '★ ACHIEVEMENT UNLOCKED' : '★ FIRST FIND'; }
   // the title and pause screens have a menu; the story's cards only their one button
   $('menu').classList.toggle('bare', !!bare);
   $('b-inventory').hidden = $('b-brief').hidden = $('b-stats').hidden = $('b-saves').hidden = $('fresh').hidden = newGame; // nothing to tell before the prologue
   paused = true; firing = aiming = false; Object.keys(keys).forEach(k => keys[k] = false);
-  document.exitPointerLock?.();
+  if (!auto) document.exitPointerLock?.(); // nothing to point at
   $('title').textContent = heading = title; $('text').textContent = keyText(text); $('go').textContent = button; menuPage(null); $('menu').hidden = false; select($('go')); opened = performance.now();
 }
 const queue = []; // story cards still to be read
@@ -241,6 +249,10 @@ function resumeBy(key) {
 }
 function menuKey(e) {
   const code = canon(e.code);
+  if ($('menu').classList.contains('auto')) { // not on the press that brought it up
+    if (!e.repeat && performance.now() - opened > 500 && ['Enter', 'NumpadEnter', 'Space', 'Escape', 'KeyF'].includes(e.code)) { e.preventDefault(); $('go').click(); }
+    return;
+  }
   // cheat codes can be typed on the pause screen too
   if (heading === 'Paused' && !e.repeat && player.hp > 0 && cheats.type(e.code)) { idle = 0; return; }
   if (e.code === 'Escape' || e.code === 'KeyP') {
@@ -315,7 +327,7 @@ function listSaves() {
 let timeUp = false; // it is dark and you have no locator
 function showCards(cards) { // one already open: these wait their turn
   if (!$('menu').hidden) return queue.push(...cards);
-  queue.push(...cards.slice(1)); show(cards[0].title, cards[0].text, cards[0].button, cards[0].bare, cards[0].award);
+  queue.push(...cards.slice(1)); show(cards[0].title, cards[0].text, cards[0].button, cards[0].bare, cards[0].award, cards[0].auto);
 }
 function toCheckpoint() {
   story.restore(); clock.time = story.time / 24;
@@ -327,7 +339,8 @@ $('go').onclick = () => {
   unlockAudio();
   // the mouse is taken on this first click, so it is already looking around when you land
   if (newGame) { newGame = false; lock(); return playPrologue(); }
-  if (queue.length) { const c = queue.shift(); $('go').blur(); return show(c.title, c.text, c.button, c.bare, c.award); }
+  if (queue.length) { const c = queue.shift(); $('go').blur(); return show(c.title, c.text, c.button, c.bare, c.award, c.auto); }
+  clearTimeout(leaving);
   if (timeUp) {
     timeUp = false; story.retry(); clock.time = story.time / 24;
     Object.assign(player, START, { hp: story.checkpoint.hp, stamina: 1, roll: 0, safe: -3, h: floorAt(START.x, START.y), shown: floorAt(START.x, START.y) });
@@ -364,7 +377,7 @@ const edge = { x0: Math.min(...ground.map(p => p[0])) - 20, x1: Math.max(...grou
 const chart = { zoom: 1, x: 0, y: 0, scale: 1 };
 function drawMap() {
   const c = $('locator-map'), w = edge.x1 - edge.x0, h = edge.y1 - edge.y0, g = c.getContext('2d');
-  const fit = Math.min((innerWidth - 40) / w, (innerHeight - 90) / h);
+  const fit = Math.min((innerWidth - 40) / w, (innerHeight - (blackout.phase === 'map' ? 250 : 90)) / h);
   c.width = w * fit; c.height = h * fit;
   const zoom = chart.scale = fit * chart.zoom; // screen pixels per metre
   // never slid past the edge of the campus
@@ -445,6 +458,7 @@ addEventListener('keydown', e => {
   const code = canon(e.code);
   if (roller.open) return roller.key(e, code);
   if (!$('menu').hidden) return menuKey(e);
+  if (blackout.phase === 'map') return !e.repeat && ['Enter', 'Space', 'Escape', 'KeyF', 'KeyL'].includes(e.code) ? blackout.close() : undefined;
   const skip = scene_();
   if (skip) return sceneKey(e, skip);
   const step = ['Equal', 'NumpadAdd'].includes(e.code) ? 1.25 : ['Minus', 'NumpadSubtract'].includes(e.code) ? 0.8 : 0;
@@ -471,7 +485,7 @@ addEventListener('keydown', e => {
   if (code === 'KeyL') return openLocator();
   if (code === 'KeyI' && !e.repeat) return openRoller();
   if (code === 'KeyF' && !e.repeat) {
-    if (cctv.near()) return openCCTV();
+    if (cctv.near() && !story.wantsDesk) return openCCTV();
     if (story.prompt() || story.atBin) { story.interact(); if (paused) return; } else doors.use(player);
   }
   if (code === 'KeyC' && !cheats.on.fly) { player.sneaking = !player.sneaking; message(player.sneaking ? 'Sneaking' : 'Standing'); }
@@ -492,6 +506,8 @@ const speed = () => fast ? 4 : 1;
 /** How to skip the cutscene playing now, or null if none is. */
 function scene_() {
   if (cinema) return cinema.skip;
+  if (blackout.phase === 'room') return blackout.skip;
+  if (forge.active) return forge.skip;
   if (meal.running) return meal.skip;
   if (locator.busy) return locator.skip;
   return story.playing ? story.skipScene : null;
@@ -646,6 +662,7 @@ function update(dt) {
   if (moved > 0.5 && !rolls && !player.air && !player.sneaking && player.roll <= 0 && (player.stride += moved * dt) > 1.3) { player.stride = 0; sound('step'); }
   combat.sightRange = SIGHT - clock.night * 6; // bots see less after dark
   combat.update(dt, firing);
+  if (!story.camerasOff && cctv.spot(dt)) message('A camera has seen you');
   story.update(dt);
   serve(dt);
   works.update(cheats.on.freeze ? 0 : dt * worldPace(), player);
@@ -653,12 +670,12 @@ function update(dt) {
   if (owned().join() !== had) arm(true);
 }
 // what you can have in your hand, gone round with the mouse wheel: nothing, and whatever you have got
-const owned = () => ['hands', ...(cheats.on.weapons ? Object.keys(ARSENAL) : story.armed ? ['bat'] : [])];
+const owned = () => ['hands', ...(cheats.on.weapons ? Object.keys(ARSENAL) : [story.armed && 'bat', story.blaster && 'blaster'].filter(Boolean))];
 let wielded = 'hands', had = '', turned = 0;
 /** Put the right thing in your hand. `fresh`: what you own has changed, so take up the newest. */
 function arm(fresh) {
   const have = owned();
-  if (fresh) wielded = have.length > 1 ? 'bat' : 'hands';
+  if (fresh) wielded = have.length === 1 ? 'hands' : cheats.on.weapons ? 'bat' : have.at(-1);
   had = have.join();
   combat.gun.armed = wielded !== 'hands'; combat.gun.kind = combat.gun.armed ? wielded : 'bat';
   character.hold(combat.gun.armed ? wielded : null);
@@ -839,8 +856,9 @@ function hud(now) {
 const combat = createCombat(scene, player);
 const locator = createLocator(renderer);
 const { bench } = furnishOffice({ scene, campus, addSolid });
+furnishPrintLab({ scene, campus });
 const doors = createDoors(scene, campus);
-const cctv = createCCTV({ scene, M, renderer, campus, TH, player, you: character.object, combat,
+const cctv = createCCTV({ scene, M, renderer, campus, TH, player, you: character.object, combat, off: () => story.camerasOff,
   // the campus map on the control room's wall
   survey(g, w, h) {
     const sw = edge.x1 - edge.x0, sh = edge.y1 - edge.y0, k = Math.min(w / sw, h / sh), ox = (w - sw * k) / 2, oy = (h - sh * k) / 2;
@@ -948,7 +966,7 @@ if (!PLANNING) renderer.setAnimationLoop(now => {
   if (document.hidden || now - last < FRAME - 2) return;
   $('skip').hidden = !scene_() || !$('menu').hidden && !cinema;
   if (cinema) { cinema.update(Math.min(0.05, (now - last) / 1000) * speed()); last = now; return; }
-  if (!paused || locator.busy || locator.awarding) idle = 0; else if (++idle > 30) { last = now; return; }
+  if (!paused || locator.busy || locator.awarding || blackout.phase || forge.active) idle = 0; else if (++idle > 30) { last = now; return; }
   if (!paused && now - last < 250) pace(now - last); // a long gap is a hidden tab, not a slow machine
   const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000)); last = now;
   if (!paused) {
@@ -960,9 +978,24 @@ if (!PLANNING) renderer.setAnimationLoop(now => {
   follow(dt);
   meal.film();
   story.film(paused ? 0 : dt * speed(), camera, character.object);
+  blackout.update(dt * speed(), camera);
+  forge.update(dt * speed(), camera);
   hud(now);
   if (!locator.awarding) render(dt); // the achievement has the screen to itself
   locator.draw(dt * speed());
 });
+// the cameras go off: a look at the dead wall, then the way to the printing lab on the Locator
+const blackout = createBlackout({
+  cctv, locator, story, chart, drawMap, showMap, you: character.object,
+  began() { paused = true; firing = aiming = false; Object.keys(keys).forEach(k => keys[k] = false); document.body.classList.add('watching'); },
+  ended() { paused = false; document.body.classList.remove('watching'); lock(); },
+});
+// building the blaster
+const forge = createForge({
+  scene, TH, story, renderer, you: character.object,
+  began() { paused = true; firing = aiming = false; Object.keys(keys).forEach(k => keys[k] = false); document.body.classList.add('watching'); },
+  ended() { paused = false; document.body.classList.remove('watching'); },
+});
+story.onScene = (name, after) => name === 'forge' ? forge.start(after) : blackout.start();
 // handle for checking the game from the browser console
 window.game = { get cinema() { return cinema; }, player, clock, combat, story, view, camera, locate: (x, y) => { walker.p.set(x, floorAt(x, y), -y); return where().n; } };

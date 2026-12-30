@@ -338,6 +338,8 @@ export function createCombat(scene, player) {
     for (const o of bots) if (o.squad === b.squad && ['patrol', 'search', 'march'].includes(o.state) && !(o.state === 'march' && distance(o, b) > 30)) { o.state = 'alert'; o.t = 0.4; o.seen = { ...b.seen }; }
     sound('alert');
   }
+  /** Something has seen you at `at`: the bots about that floor come to look. */
+  function alarm(at, radius) { for (const b of bots) if (Math.abs(b.h - at.h) < 1.8 && distance(b, at) < radius) alert(b, at); }
   const sameFloor = b => Math.abs(b.h - (player.h || 0)) < 1.8;
   function noise(at, radius) { for (const b of bots) if (sameFloor(b) && distance(b, at) < radius) alert(b, at); }
 
@@ -694,7 +696,7 @@ export function createCombat(scene, player) {
     set pace(n) { pace = n; },
     set armour(on) { armour = on; },
     set joined(on) { joined = on; if (!on) dismiss(); },
-    bots, squads, gun, update, attack, reset,
+    bots, squads, gun, update, attack, reset, alarm,
     get streets() { return squadsOnStreets; },
     get destroyed() { return destroyed; },
     set sightRange(n) { sightRange = n; },

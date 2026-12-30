@@ -18,15 +18,18 @@ const STEPS = [
   { item: 'mess', eat: true, done: 'Ate and got your strength back', brief: 'You lost health. Find a *mess* or a *canteen* and eat to regain it.' },
   { item: 2, blip: true, act: 'Pick up the cricket bat', done: 'Picked up the cricket bat', brief: 'Find *Blue Locus Robotics* in *CIE* before it gets *dark*.',
     card: ['Congrats! You found a weapon.', 'A cricket bat. Use it to fight off the bots.\nLeft click to swing. Press Q to dodge.', 'bat'] },
-  { item: 3, reach: 9, done: 'Reached Blue Locus Robotics', brief: 'Find *Blue Locus Robotics* in *CIE* before it gets *dark*.', blip: true },
-  { item: 3, act: 'Read the register', done: 'Read the register', brief: 'Read the *register* to find the office.', blip: true,
-    card: ['BLUE LOCUS ROBOTICS', 'Second floor, right here in CIE.'] },
-  { item: 4, act: 'Take the locator', done: 'Got the Locator', brief: 'Take the *Locator* from the Blue Locus office on the second floor.', blip: true,
+  { item: 3, reach: 9, done: 'Reached CIE', brief: 'Find *Blue Locus Robotics* in *CIE* before it gets *dark*.', blip: true },
+  // no longer asked for: the register is there to be read by anyone who wants to. Kept so that saves still count the same
+  { item: 3, skip: true },
+  { item: 4, act: 'Take the locator', done: 'Got the Locator', brief: 'Search *CIE* for the *Blue Locus Robotics* office.',
     card: ['Congrats! You got the Locator.', 'Built by Blue Locus Robotics.\nPress L to see every bot and key place. Next, the CCTV room: B2-101.', 'locator'] },
   // you have run all day on nothing: finished by eating, wherever you do it
   { item: 70, eat: true, done: 'Ate and recovered', brief: 'Get *something to eat*. The *CIE Cafe* is the safest.' },
-  { item: 5, reach: 4, done: 'Reached the CCTV room', brief: 'Go to the *CCTV room*, B2-101.',
-    card: ['END OF STAGE 1', 'You are at the CCTV room. Press F at the desk to watch the cameras. The rest comes in the next stage.'] },
+  { item: 5, reach: 4, done: 'Reached the CCTV room', brief: 'Go to the *CCTV room*, B2-101.' },
+  { item: 5, act: 'Turn the cameras off', done: 'Turned the cameras off', brief: 'Turn the *cameras* off at the desk, so the bots cannot find you by them.', blip: true, scene: 'blackout' },
+  { item: 7, act: 'Build the pulse blaster', craft: { battery: 3, circuit: 1 }, done: 'Built the pulse blaster', blip: true, scene: 'forge',
+    brief: 'Build a *pulse blaster* in the *3D printing lab*, B3-102. It takes 3 batteries and 1 circuit: the lab has the filament.',
+    card: ['Congrats! You built the pulse blaster.', 'It shoots from a distance. Scroll to switch weapons.\nThe rest of the story comes in the next stage.', 'blaster'] },
 ];
 // hints come up one at a time, each only once
 const HINTS = {
@@ -43,6 +46,8 @@ const COUPON = 'Avail lunch with temporary coupon.\n\nPress I to open your inven
 const MEAL = 80; // what a mess meal costs on an ID card
 const START_ITEM = 1, BAT = 2, REGISTER = 3, LOCATOR = 4, HUNGRY = 50;
 const BAT_STEP = STEPS.findIndex(s => s.item === BAT), LOCATOR_STEP = STEPS.findIndex(s => s.item === LOCATOR);
+const CAMERA_STEP = STEPS.findIndex(s => s.act === 'Turn the cameras off'), CRAFT_STEP = STEPS.findIndex(s => s.craft);
+const PART_NAMES = { battery: ['battery', 'batteries'], circuit: ['circuit', 'circuits'] };
 const HUNGER = ['YOUR HEALTH IS LOW', 'You need to eat something to regain health.\n\nFind a place to eat nearby.\n\nVindhya Canteen is heavily guarded. CIE Cafe is easier to clear and reach.'];
 const OPENS = 14, DEADLINE = 18; // you land at 2 PM, lunch is on until half past, and the locator has to be yours before dark (the sun sets at a quarter to 6)
 const LANDED_HP = 85; // what going through a window leaves you with
@@ -60,9 +65,9 @@ export function createStory({ scene, player, M, TH, message, showCards, hunted, 
   const mess = (M.places.canteens || []).find(c => c.n === 'Bakul Mess');
   if (mess) items.set('mess', { x: mess.x, y: mess.y, h: mess.h || 0 });
   const start = items.get(START_ITEM) || { ...M.places.start, h: 0 };
-  const fresh = () => ({ step: 0, x: start.x, y: start.y, h: 0, cards: 0, money: 0, parts: {}, sold: [], seen: [], unread: [], hinted: [], time: OPENS, hp: LANDED_HP, dead: [], coupon: false, stats: { yellow: 0, blue: 0, red: 0, meals: 0, walked: 0 }, knocks: 0, chits: [], searched: [], endless: false });
+  const fresh = () => ({ step: 0, x: start.x, y: start.y, h: 0, cards: 0, money: 0, parts: {}, sold: [], seen: [], unread: [], hinted: [], time: OPENS, hp: LANDED_HP, dead: [], coupon: false, stats: { yellow: 0, blue: 0, red: 0, meals: 0, walked: 0 }, knocks: 0, chits: [], searched: [], taken: [], endless: false });
   // a checkpoint is everything you had at that moment, and being knocked out (or reloading) takes you back to it
-  const KEPT = ['x', 'y', 'h', 'hp', 'time', 'cards', 'money', 'parts', 'sold', 'coupon', 'stats', 'searched'];
+  const KEPT = ['x', 'y', 'h', 'hp', 'time', 'cards', 'money', 'parts', 'sold', 'coupon', 'stats', 'searched', 'taken'];
   const snapshot = from => JSON.parse(JSON.stringify(Object.fromEntries(KEPT.map(k => [k, from[k]]))));
   let state = fresh(), saved = false;
   function rewind() {
@@ -75,7 +80,9 @@ export function createStory({ scene, player, M, TH, message, showCards, hunted, 
     if (s && Number.isInteger(s.step)) { state = { ...state, ...s }; saved = true; }
   } catch { /* a broken or blocked save just means a new game */ }
   state.kept ||= snapshot(state);
+  for (const s of [state, state.kept]) delete s.parts.spool; // no longer a thing to collect
   if (saved) rewind();
+  if (STEPS[state.step]?.skip) state.step++; // saved while the register was still a must
   // every checkpoint reached is kept, to go back to from the pause screen
   const entry = label => ({ label, step: state.step, kept: snapshot(state.kept), seen: [...state.seen], dead: [...state.dead] });
   state.history ||= [entry(saved ? 'Last checkpoint' : 'Landed outside the window')];
@@ -99,7 +106,25 @@ export function createStory({ scene, player, M, TH, message, showCards, hunted, 
       return [box(0.3, 0.07, 0.22, '#2b3440', 0, 0.89, -0.03), device.group];
     },
   };
+  // the 3D printer, on its table in the lab
+  PROPS[7] = () => {
+    const parts = [box(1.1, 0.07, 0.75, '#6b4a2f', 0, 0.72)];
+    for (const x of [-0.48, 0.48]) for (const z of [-0.3, 0.3]) parts.push(box(0.07, 0.69, 0.07, '#2b3440', x, 0.35, z));
+    for (const x of [-0.27, 0.27]) for (const z of [-0.22, 0.22]) parts.push(box(0.035, 0.56, 0.035, '#1d232c', x, 1.04, z));
+    for (const z of [-0.22, 0.22]) parts.push(box(0.575, 0.035, 0.035, '#1d232c', 0, 1.32, z));
+    parts.push(box(0.6, 0.09, 0.5, '#1d232c', 0, 0.8), box(0.42, 0.02, 0.34, '#53e0ff', 0, 0.855));
+    return parts;
+  };
   const register = createRegister(M);
+  // wire left about the labs, to be found: those in dustbins are had by searching the bin beside them
+  const PARTS = { 'Copper wire coil': 'wire' };
+  const stock = (M.places.items || []).filter(o => o.kind === 'part').flatMap(o => {
+    const binned = o.label.endsWith('(in a dustbin)'), kind = PARTS[o.label.replace(' (in a dustbin)', '')];
+    if (!kind) return [];
+    const p = items.get(o.id), m = binned ? null : itemModel(kind);
+    if (m) { m.position.set(p.x, 0.2, -p.y); m.userData.level = p.h; scene.add(m); }
+    return [{ id: o.id, kind, ...p, m }];
+  });
   const props = new Map();
   let clock = 0;
   for (const [id, build] of Object.entries(PROPS)) {
@@ -155,6 +180,7 @@ export function createStory({ scene, player, M, TH, message, showCards, hunted, 
     const parts = Object.entries(state.parts).map(([kind, n]) => `${kind[0].toUpperCase()}${kind.slice(1)} ${n}`).join(' · ');
     document.getElementById('purse').textContent = [state.cards ? `${state.cards} ID cards · ₹${state.money}` : '', parts].filter(Boolean).join('\n');
     for (const c of papers) c.m.visible = !state.chits.includes(c.code);
+    for (const p of stock) if (p.m) p.m.visible = !state.taken.includes(p.id);
     beacon.visible = !!at && state.step > LOCATOR_STEP; // only the locator points at things
     if (at) { beacon.position.set(at.x, 1.3, -at.y); beacon.userData.level = at.h; delete beacon.userData.top; }
     const bat = props.get(BAT); if (bat) bat.visible = state.step <= BAT_STEP;
@@ -162,9 +188,11 @@ export function createStory({ scene, player, M, TH, message, showCards, hunted, 
     halo.visible = !!(at && s.act && props.has(s.item));
     if (halo.visible) { halo.position.set(at.x, 0, -at.y); halo.userData.level = at.h; delete halo.userData.top; }
   }
+  let onScene = null; // plays the cutscene a step calls for
   function advance() {
     const s = step(), at = goal();
     state.step++;
+    if (step()?.skip) state.step++;
     // the errand to eat is only for someone who needs it; otherwise straight on to the cameras
     let hungry = state.step === LOCATOR_STEP + 1;
     if (hungry && player.hp >= HUNGRY) { hungry = false; state.step++; }
@@ -174,7 +202,8 @@ export function createStory({ scene, player, M, TH, message, showCards, hunted, 
     if (s.done) state.history.push(entry(s.done));
     save(); refresh(); sound('alert');
     const cards = [s.card, hungry && HUNGER].filter(Boolean);
-    if (cards.length) showCards(cards.map(([title, text, award]) => ({ title, text, button: 'Continue', bare: true, award })));
+    const tell = () => { if (cards.length) showCards(cards.map(([title, text, award]) => ({ title, text, bare: true, award, ...(award ? { button: 'Continue' } : { auto: true }) }))); }; // a card for an item you got waits for you
+    if (s.scene && onScene) onScene(s.scene, tell); else tell(); // what a cutscene shows comes first
     if (s.item === BAT) hint('bat', 'bots');
     if (s.item === LOCATOR) hint('locator');
     return at;
@@ -189,7 +218,6 @@ export function createStory({ scene, player, M, TH, message, showCards, hunted, 
     scrap: { yellow: 1, blue: 1, red: 3, first: ['Congrats! You collected your first scrap.', 'Every broken bot leaves some behind.\nUse it to build weapons in the 3D printing lab.'] },
     battery: { yellow: 0.5, blue: 1, red: 2, first: ['Congrats! You collected your first battery.', 'The power cell of a bot. Blue and red bots drop the most.\nUse it to power the weapons you build.'] },
     // never dropped by bots: these turn up in dustbins
-    spool: { yellow: 0, blue: 0, red: 0, first: ['Rare find! A filament spool.', 'For the 3D printing lab: nothing can be printed without it.'] },
     wire: { yellow: 0, blue: 0, red: 0, first: ['Rare find! A coil of copper wire.', 'You will need it to build an antenna.'] },
     circuit: { yellow: 0, blue: 0.5, red: 2, first: ['Congrats! You collected your first circuit.', 'Only blue and red bots carry these.\nUse it for the strongest weapons, like the wall breaker.'] },
   };
@@ -208,7 +236,13 @@ export function createStory({ scene, player, M, TH, message, showCards, hunted, 
       loot.push({ kind, m, x, y, h: bot.h, value: 20 + 5 * Math.floor(Math.random() * 9) });
     });
   }
+  function gain(kind, said) { state.parts[kind] = (state.parts[kind] || 0) + 1; message(`${said} +1`); firstFind(kind); save(); refresh(); sound('step'); }
   function pickUp(dt) {
+    for (const p of stock) {
+      if (!p.m || state.taken.includes(p.id)) continue;
+      p.m.rotation.y += dt * 2;
+      if (near(p, 1.3)) { state.taken.push(p.id); gain(p.kind, 'Copper wire'); }
+    }
     for (let i = loot.length - 1; i >= 0; i--) {
       const c = loot[i];
       c.m.rotation.y += dt * 2;
@@ -223,11 +257,13 @@ export function createStory({ scene, player, M, TH, message, showCards, hunted, 
 
   // ---------- dustbins: each can be gone through once, and now and then something good is in it ----------
   // [what, how often out of 100, what you are told]; the rest of the time it is only rubbish
-  const FINDS = [['scrap', 18, 'Scrap'], ['card', 10, 'Student ID card'], ['battery', 8, 'Battery'], ['spool', 6, 'Rare: filament spool'], ['wire', 5, 'Rare: copper wire'], ['circuit', 3, 'Rare: circuit']];
+  const FINDS = [['scrap', 18, 'Scrap'], ['card', 10, 'Student ID card'], ['battery', 8, 'Battery'], ['wire', 5, 'Rare: copper wire'], ['circuit', 3, 'Rare: circuit']];
   const binHere = () => bins.findIndex(b => distance(player, b) < 1.8 && player.h < 1.5);
   function search(i) {
     if (state.searched.includes(i)) return message('You have already been through this one');
     state.searched.push(i);
+    const left = stock.find(p => !p.m && !state.taken.includes(p.id) && distance(p, bins[i]) < 5);
+    if (left) { state.taken.push(left.id); return gain(left.kind, 'Rare: copper wire'); }
     let roll = Math.random() * 100;
     const found = FINDS.find(([, odds]) => (roll -= odds) < 0);
     if (!found) message('Nothing but wrappers');
@@ -252,8 +288,28 @@ export function createStory({ scene, player, M, TH, message, showCards, hunted, 
     showCards(news);
   }
 
+  /** F at the goal: do what the step asks, if you have what it takes. */
+  function act() {
+    const need = step().craft;
+    if (need) {
+      const short = Object.entries(need).map(([kind, n]) => [kind, n - (state.parts[kind] || 0)]).filter(([, n]) => n > 0);
+      if (short.length) return message(`Still needed: ${short.map(([kind, n]) => `${n} ${PART_NAMES[kind][n > 1 ? 1 : 0]}`).join(', ')}`);
+      for (const [kind, n] of Object.entries(need)) if (!(state.parts[kind] -= n)) delete state.parts[kind];
+    }
+    advance();
+  }
+
   return {
     start, goal,
+    get camerasOff() { return state.step > CAMERA_STEP; },
+    get blaster() { return state.step > CRAFT_STEP; },
+    set onScene(fn) { onScene = fn; },
+    /** Where the 3D printer is, and what the blaster takes against what you carry. */
+    get lab() { return items.get(STEPS[CRAFT_STEP].item); },
+    get recipe() { return Object.entries(STEPS[CRAFT_STEP].craft).map(([kind, need]) => ({ name: PART_NAMES[kind][1].replace(/^./, c => c.toUpperCase()), need, have: state.parts[kind] || 0 })); },
+    get you() { return player; },
+    /** At the desk with the cameras still to be turned off: F does that, not watching them. */
+    get wantsDesk() { return state.step === CAMERA_STEP && near(goal(), 2.4); },
     drop(bot) {
       // indoors it stays broken, through knock-outs and reloads; only a new game brings it back
       if (bot.indoor && !state.dead.includes(bot.id)) { state.dead.push(bot.id); save(); }
@@ -270,20 +326,20 @@ export function createStory({ scene, player, M, TH, message, showCards, hunted, 
     get locator() { return state.step > LOCATOR_STEP; },
     refresh,
     /** The game brief: every instruction you have been given, the latest first. */
-    get brief() { return state.history.map(c => STEPS[c.step]?.brief || 'Stage 1 complete.').filter((line, i, all) => line !== all[i - 1]).reverse(); },
+    get brief() { return state.history.map(c => STEPS[c.step]?.skip ? STEPS[c.step + 1].brief : STEPS[c.step]?.brief || 'Stage 2 complete.').filter((line, i, all) => line !== all[i - 1]).reverse(); },
     /** What you are carrying, for the inventory page. Nothing you have not got is listed, so nothing is given away. */
     get holdings() {
       const part = (kind, name, find, use) => state.parts[kind] && { kind, name, count: state.parts[kind], find, use };
       return [
         !state.coupon && { kind: 'coupon', name: 'Temporary mess coupon', find: 'Given to freshers. There is only one.', use: 'Use it at the Bakul Mess kiosk during meal hours.', usable: true },
         state.step > BAT_STEP && { kind: 'bat', name: 'Cricket bat', find: 'Lying about outdoors.', use: 'Left click to swing at bots.' },
+        state.step > CRAFT_STEP && { kind: 'blaster', name: 'Pulse blaster', find: 'Built in the 3D printing lab.', use: 'Left click to shoot. Scroll to switch weapons.' },
         state.step > LOCATOR_STEP && { kind: 'locator', name: 'Locator', find: 'At Blue Locus Robotics, in CIE.', use: 'Press L to see bots and key places.', usable: true },
         state.cards && { kind: 'card', name: 'Student ID cards', count: state.cards, note: `₹${state.money} to spend`, find: 'Break bots. They drop them.', use: 'Pay for food at a kiosk: press E.', usable: true },
-        part('spool', 'Filament spool', 'Rare. Search dustbins.', 'For printing in the 3D printing lab. Not open yet.'),
         part('wire', 'Copper wire', 'Rare. Search dustbins.', 'For building an antenna. Not open yet.'),
-        part('scrap', 'Scrap', 'Break any bot.', 'For building weapons in the 3D printing lab. Not open yet.'),
-        part('battery', 'Battery', 'Break bots. Blue and red ones drop the most.', 'Powers the weapons you build. Not open yet.'),
-        part('circuit', 'Circuit', 'Break blue and red bots.', 'For the strongest weapons. Not open yet.'),
+        part('scrap', 'Scrap', 'Break any bot.', 'For the heavier weapons, later on.'),
+        part('battery', 'Battery', 'Break bots. Blue and red ones drop the most.', 'The pulse blaster takes 3.'),
+        part('circuit', 'Circuit', 'Break blue and red bots.', 'The pulse blaster takes 1.'),
         state.chits.length && { kind: 'chit', name: 'Cheat chits', count: state.chits.length, find: 'Left about in unlikely places.', use: 'Type a code while playing or on the pause screen.', table: [['Code', 'What it does'], ...state.chits.filter(id => CODES[id]).map(id => [CODES[id][0], CODES[id][2].split('.')[0]])] },
         { kind: 'brochure', name: 'Blue Locus brochure', find: 'Handed out by the startup in CIE.', use: 'It tells you who to look for: Blue Locus Robotics.' },
         { kind: 'phone', name: 'Phone', find: 'Yours.', use: 'No network. It holds Karthik’s voice message.' },
@@ -349,18 +405,20 @@ export function createStory({ scene, player, M, TH, message, showCards, hunted, 
       // the bat can be had before you ever get to the mess
       if (state.step < BAT_STEP && near(items.get(BAT), 2.4)) { state.step = BAT_STEP; return advance(); }
       if (state.step === BAT_STEP && near(items.get(BAT), 2.4)) return advance();
+      // the office can be found by searching, without ever having stopped at the reception desk
+      if (state.step > BAT_STEP && state.step < LOCATOR_STEP && near(items.get(LOCATOR), 2.4)) { state.step = LOCATOR_STEP; return advance(); }
       const at = items.get(REGISTER);
-      if (!(at && near(at, 2.4))) { if (step()?.act && goal() && near(goal(), 2.4)) advance(); else if (binHere() >= 0) search(binHere()); return; }
+      if (!(at && near(at, 2.4))) { if (step()?.act && goal() && near(goal(), 2.4)) act(); else if (binHere() >= 0) search(binHere()); return; }
       // the register can be read at any time; on the mission to read it, it counts once you have closed it
       register.open({ x: at.x, y: TH(at.x, -at.y) + floorAt(at.x, at.y, at.h), z: -at.y }, player);
       document.body.classList.add('watching');
     },
-    prompt: () => register.reading ? '' : chitHere() ? 'Press F to read the chit' : state.step <= BAT_STEP && near(items.get(BAT), 2.4) ? 'Press F to pick up the cricket bat' : items.get(REGISTER) && near(items.get(REGISTER), 2.4) ? 'Press F to read the register'
+    prompt: () => register.reading ? '' : chitHere() ? 'Press F to read the chit' : state.step <= BAT_STEP && near(items.get(BAT), 2.4) ? 'Press F to pick up the cricket bat' : state.step > BAT_STEP && state.step < LOCATOR_STEP && near(items.get(LOCATOR), 2.4) ? 'Press F to take the locator' : items.get(REGISTER) && near(items.get(REGISTER), 2.4) ? 'Press F to read the register'
       : step()?.act && goal() && near(goal(), 2.4) ? `Press F to ${step().act.toLowerCase()}` : binHere() >= 0 && !state.searched.includes(binHere()) ? 'Press F to search the dustbin' : '',
     get reading() { return register.reading; },
     get playing() { return register.playing; },
     skipScene: () => register.skip(),
-    closeBook() { if (!register.close()) return; document.body.classList.remove('watching'); if (step()?.item === REGISTER && step().act) advance(); },
+    closeBook() { if (!register.close()) return; document.body.classList.remove('watching'); },
     /** While the book is open the camera looks down at it, and you are out of the way. */
     film(dt, camera, you) { if (register.film(dt, camera)) you.visible = false; },
     get money() { return state.money; },
@@ -397,8 +455,8 @@ export function createStory({ scene, player, M, TH, message, showCards, hunted, 
     },
     /** Out of time: the story again from 2 PM, with nothing, as it began. */
     retry() {
-      const { step, x, y, h, hp, time, cards, money, parts, sold, coupon, stats, knocks, searched } = fresh();
-      Object.assign(state, { step, x, y, h, hp, time, cards, money, parts, sold, coupon, stats, knocks, searched, unread: [], seen: [], dead: [] });
+      const { step, x, y, h, hp, time, cards, money, parts, sold, coupon, stats, knocks, searched, taken } = fresh();
+      Object.assign(state, { step, x, y, h, hp, time, cards, money, parts, sold, coupon, stats, knocks, searched, taken, unread: [], seen: [], dead: [] });
       state.kept = snapshot(state);
       state.history = [entry('Landed outside the window')];
       for (const c of loot.splice(0)) scene.remove(c.m);

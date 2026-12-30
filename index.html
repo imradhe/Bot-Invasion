@@ -68,6 +68,7 @@
   #list #go{background:#ffd23f;color:#111}
   #menu.bare #list{width:auto}
   #menu.bare #list button:not(#go){display:none}
+  #menu.auto #list{display:none}
   #back{margin-top:4px}
   #saves{display:flex;flex-direction:column;gap:6px;width:min(420px,85vw);max-height:55vh;overflow:auto;margin-bottom:12px}
   #saves button{flex:none;display:flex;justify-content:space-between;gap:16px;text-align:left;background:#ffffff12;color:#fff;font-size:14px;padding:11px 16px;border-radius:4px}
@@ -112,6 +113,13 @@
   #locator[hidden]{display:none}
   #locator-map{border:2px solid #ffd23f;border-radius:8px;cursor:grab;touch-action:none}
   #locator-map:active{cursor:grabbing}
+  #locator.planning>[data-keys]{display:none}
+  #plan{display:grid;justify-items:center;gap:6px;text-align:center;font-size:14px}
+  #plan[hidden],#caption[hidden]{display:none}
+  #plan b{color:#ffd23f;letter-spacing:.08em}
+  #plan ul{display:flex;flex-wrap:wrap;justify-content:center;gap:6px 18px;margin:0;padding:0;list-style:none;color:#ff8a7d}
+  #plan li.got{color:#3ce86b}
+  #caption{position:fixed;z-index:3;bottom:11vh;width:100%;text-align:center;font-size:22px;font-weight:700;text-shadow:0 2px 8px #000;pointer-events:none}
   #menu p{max-width:520px}
   #brief{width:min(620px,88vw);max-height:60vh;overflow:auto;margin:6px 0 16px;padding:0;list-style:none;text-align:left;font-size:18px;line-height:1.45;font-weight:600}
   #brief[hidden],#subtitle[hidden]{display:none}
@@ -205,7 +213,8 @@
   <footer><b id="cctv-page"></b><em>Click a feed to enlarge · Press ← → to switch · Press W A S D to turn · Press Q or E to zoom · Press G for four · Press Esc to leave</em>
     <div id="cctv-pad"><button data-ptz="1,0,0" title="Pan left">◀</button><button data-ptz="0,1,0" title="Tilt up">▲</button><button data-ptz="0,-1,0" title="Tilt down">▼</button><button data-ptz="-1,0,0" title="Pan right">▶</button><button data-ptz="0,0,1" title="Zoom in">＋</button><button data-ptz="0,0,-1" title="Zoom out">－</button><button data-ptz="0,0,0" title="Reset">⟲</button></div><button id="cctv-leave">Leave</button></footer>
 </div>
-<div id="locator" hidden><div data-keys="LOCATOR · scroll or press + − to zoom, drag to move · press L or Esc to close"></div><canvas id="locator-map"></canvas></div>
+<div id="locator" hidden><div data-keys="LOCATOR · scroll or press + − to zoom, drag to move · press L or Esc to close"></div><canvas id="locator-map"></canvas><div id="plan" hidden><b>NEXT: BUILD A PULSE BLASTER</b><ul id="plan-parts"></ul><span id="plan-text"></span></div></div>
+<div id="caption" hidden></div>
 <div id="shop" hidden><h2></h2><p></p><ol></ol><button class="leave" data-keys="Press E to leave"></button></div>
 <div id="book-close" data-keys="Press F to close the register" hidden></div>
 <button id="skip" hidden>Press any key to skip · Hold F to go faster</button>

@@ -4,12 +4,13 @@ import * as THREE from 'three';
 import { drawMark } from './logo.js';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { floorAt, lineBlocked, addSolid } from './world.js';
+import { sound } from './audio.js';
 import { CONTROL, roomGroup, chair } from './rooms.js';
 
 const ROOM = 5;        // the item in map.js where you stand to use the desk
 const DWELL = 7;       // seconds a screen on the wall stays on one camera
 
-export function createCCTV({ scene, M, renderer, campus, TH, player, you, combat, survey }) {
+export function createCCTV({ scene, M, renderer, campus, TH, player, you, combat, survey, off }) {
   const $ = id => document.getElementById(id);
   const spot = M.places.items.find(i => i.id === ROOM);
 
@@ -27,7 +28,7 @@ export function createCCTV({ scene, M, renderer, campus, TH, player, you, combat
     cam.lookAt(x + Math.cos(best) * 8, base + (i.in ? 0.9 : 1.2), -y - Math.sin(best) * 8);
     cam.rotation.reorder('YXZ'); cam.updateMatrixWorld();
     // the control pad turns it from where it was mounted
-    return { name: i.label.replace(/^CCTV:\s*/, ''), x, y, cam, rest: { yaw: cam.rotation.y, pitch: cam.rotation.x }, block: i.in && campus.plan.find(b => b.id === i.in) || null };
+    return { name: i.label.replace(/^CCTV:\s*/, ''), x, y, h, cam, rest: { yaw: cam.rotation.y, pitch: cam.rotation.x }, block: i.in && campus.plan.find(b => b.id === i.in) || null };
   });
 
   const target = (w, h) => new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType });
@@ -44,6 +45,34 @@ export function createCCTV({ scene, M, renderer, campus, TH, player, you, combat
     renderer.setRenderTarget(into); renderer.render(scene, c.cam); renderer.setRenderTarget(null);
     you.visible = mine; if (screens) screens.visible = true;
   }
+
+  // ---------- no signal: what every screen shows once the cameras are off ----------
+  const snow = document.createElement('canvas'); snow.width = 480; snow.height = 270;
+  const blank = new THREE.CanvasTexture(snow); blank.colorSpace = THREE.SRGBColorSpace;
+  const grain = document.createElement('canvas'); grain.width = 160; grain.height = 90;
+  let drawnAt = -1;
+  function noSignal(into) {
+    const now = Math.floor(performance.now() / 90);
+    if (now !== drawnAt) { // the snow moves, and a bar rolls down through it
+      drawnAt = now;
+      const n = grain.getContext('2d'), px = n.createImageData(160, 90);
+      for (let i = 0; i < px.data.length; i += 4) { const v = Math.random() * 90; px.data.set([v, v, v + 6, 255], i); }
+      n.putImageData(px, 0, 0);
+      const g = snow.getContext('2d');
+      g.imageSmoothingEnabled = false; g.drawImage(grain, 0, 0, 480, 270);
+      g.fillStyle = '#ffffff18'; g.fillRect(0, (now * 11) % 310 - 40, 480, 40);
+      ['#c9c9c9', '#c9c936', '#36c9c9', '#36c936', '#c936c9', '#c93636', '#3636c9'].forEach((color, i) => { g.fillStyle = color; g.fillRect(i * 480 / 7, 214, 480 / 7 + 1, 56); });
+      g.fillStyle = '#000d'; g.fillRect(100, 86, 280, 82);
+      g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillStyle = '#fff'; g.font = '800 46px system-ui'; g.fillText('NO SIGNAL', 240, 116);
+      g.fillStyle = '#ff4a3d'; g.font = '700 18px system-ui'; g.fillText('CAMERA OFFLINE', 240, 150);
+      blank.needsUpdate = true;
+    }
+    quad.material.map = blank;
+    renderer.setRenderTarget(into); quad.render(renderer); renderer.setRenderTarget(null);
+  }
+  let cutTo = null, hiss = 0; // while the cutscene plays, how many screens have gone
+  const gone = () => cutTo ?? (off() ? wall.length : 0);
 
   // ---------- the room ----------
   // Laid out in metres from its middle: the video wall is on the -x side, the campus map on +x, servers on -z.
@@ -178,6 +207,18 @@ export function createCCTV({ scene, M, renderer, campus, TH, player, you, combat
   const near = () => !!spot && Math.hypot(player.x - spot.at[0], player.y - spot.at[1]) < 2.8 && Math.abs(player.h - (spot.h || 0)) < 1;
   const inRoom = () => !!spot && Math.hypot(player.x - spot.at[0], player.y - spot.at[1]) < 12 && Math.abs(player.h - (spot.h || 0)) < 1.5;
 
+  // until you turn them off, a camera that sees you calls the bots to where you are
+  let looked = 0;
+  function spot_(dt) {
+    if ((looked -= dt) > 0 || player.hp <= 0 || player.unseen) return false;
+    looked = 1;
+    const at = { x: player.x, y: player.y, h: player.h };
+    if (!cameras.some(c => Math.abs(c.h - at.h) < 2 && Math.hypot(c.x - at.x, c.y - at.y) < 14 && !lineBlocked(c, at, at.h + 1.6))) return false;
+    looked = 12; // once seen, a while before it calls again
+    combat.alarm(at, 35);
+    return combat.bots.some(b => b.state === 'alert');
+  }
+
   let clock = 0, frame = 0, turn = 0, drawn = -1;
   /** Keep the wall alive while you are in or near the room: one screen is redrawn every few frames. */
   function ambient(dt) {
@@ -187,10 +228,23 @@ export function createCCTV({ scene, M, renderer, campus, TH, player, you, combat
     if (here && Math.floor(clock * 2) !== drawn) tick((drawn = Math.floor(clock * 2)) / 2);
     const shown = wall.map((_, k) => (Math.floor(clock / DWELL) * wall.length + k) % cameras.length);
     combat.watch(here ? shown.map(n => cameras[n]) : []);
-    if (!here || ++frame % 3) return;
+    if (!here) return;
+    const dead = gone();
+    if (dead && cutTo === null && (hiss -= dt) <= 0) { hiss = 1.5 + Math.random() * 3; sound('static'); }
+    // the big screen is the last to go
+    for (let k = wall.length - dead; k < wall.length; k++) noSignal(wall[k].t);
+    if (++frame % 3) return;
     const k = turn++ % wall.length, s = wall[k];
     if (s.n !== shown[k]) name(s, cameras[s.n = shown[k]], s.n);
-    capture(cameras[s.n], s.t);
+    if (k < wall.length - dead) capture(cameras[s.n], s.t);
+  }
+
+  /** The cutscene's view of the video wall, drawing in as `k` goes from 0 to 1. */
+  function film(camera, k) {
+    const at = screens.localToWorld(new THREE.Vector3(2.3 - k * 0.9, 0, 0.35)), to = screens.localToWorld(new THREE.Vector3(-2.6, 0, 0));
+    const p = screens.position, base = TH(p.x, p.z) + floorAt(p.x, -p.z, screens.userData.level, 0.5);
+    camera.position.set(at.x, base + 1.95, at.z); camera.lookAt(to.x, base + 1.75, to.z);
+    camera.fov = 72; camera.updateProjectionMatrix();
   }
 
   // ---------- the desk: any camera, full screen ----------
@@ -249,6 +303,10 @@ export function createCCTV({ scene, M, renderer, campus, TH, player, you, combat
     get open() { return open; },
     near,
     ambient,
+    spot: spot_,
+    film,
+    cut(n) { cutTo = n; },
+    get screens() { return wall.length; },
     close,
     show(after) {
       if (!cameras.length) return;
@@ -270,7 +328,8 @@ export function createCCTV({ scene, M, renderer, campus, TH, player, you, combat
       if (player.hp < health) return false;
       health = player.hp;
       const shown = onTiles(), k = turn++ % shown.length;
-      if (solo === null || turn % 2) capture(cameras[shown[k]], solo === null ? small[k] : big);
+      if (off()) shown.forEach((_, i) => noSignal(solo === null ? small[i] : big));
+      else if (solo === null || turn % 2) capture(cameras[shown[k]], solo === null ? small[k] : big);
       renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = exposure;
       renderer.setRenderTarget(null); renderer.clear();
       renderer.setScissorTest(true);

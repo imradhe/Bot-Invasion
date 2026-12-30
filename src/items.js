@@ -1,6 +1,7 @@
 // The things you pick up, each modelled once. The same model lies in the world, sits in your hand and is shown off the
 // first time you get one. All stand facing +z; the bat lies along +x, a metre long from the knob to the toe.
 import * as THREE from 'three';
+import { blasterModel } from './weapons.js';
 
 const mat = (color, extra) => new THREE.MeshStandardMaterial({ color, roughness: 0.5, ...extra });
 const metal = (color, roughness = 0.35) => mat(color, { metalness: 0.8, roughness });
@@ -153,16 +154,7 @@ function chit() {
 }
 
 /** A reel of printer filament. */
-function spool() {
-  const g = new THREE.Group(), side = mat('#2b303b'), filament = mat('#ff6a2a', { roughness: 0.6 });
-  part(g, new THREE.CylinderGeometry(0.1, 0.1, 0.08, 28).rotateX(Math.PI / 2), filament);
-  for (const z of [-0.047, 0.047]) {
-    part(g, new THREE.CylinderGeometry(0.14, 0.14, 0.014, 32).rotateX(Math.PI / 2), side, 0, 0, z);
-    part(g, new THREE.TorusGeometry(0.038, 0.009, 8, 24), metal('#c9d2de'), 0, 0, z * 1.2);
-    for (let i = 0; i < 5; i++) { const a = i * Math.PI * 0.4; part(g, new THREE.CylinderGeometry(0.02, 0.02, 0.006, 14).rotateX(Math.PI / 2), filament, 0.085 * Math.cos(a), 0.085 * Math.sin(a), z * 1.12); }
-  }
-  return g;
-}
+
 /** A coil of bare copper wire, tied in two places. */
 function wire() {
   const g = new THREE.Group(), copper = metal('#d4813c', 0.3);
@@ -172,7 +164,14 @@ function wire() {
   return g;
 }
 
-const BUILD = { card, scrap, battery, circuit, bat, chit, spool, wire };
+/** The pulse blaster, side on, as it is shown off and listed. */
+function blaster() {
+  const g = new THREE.Group(), gun = blasterModel();
+  gun.rotation.y = Math.PI / 2; gun.position.x = -0.1; g.add(gun);
+  return g;
+}
+
+const BUILD = { card, scrap, battery, circuit, bat, chit, wire, blaster };
 const made = {};
 /** A fresh copy of an item; geometry and materials are shared between copies. */
 export function itemModel(kind) { return (made[kind] ||= BUILD[kind]()).clone(true); }

@@ -5,9 +5,12 @@ import * as THREE from 'three';
 export const OFFICE = { b: 'vindhya', f: 1, u: [11.3, 23.55], v: [32.8, 41.1], at: [18, 37] };
 export const CONTROL = { b: 'vindhya', f: 0, u: [-63.6, -57.7], v: [-22.65, -16.65], at: [-60.56, -19.62] };
 
+// the Prayas Shala hall, which is the 3D printing lab
+export const PRINT = { b: 'vindhya', f: 0, u: [-36.7, -26.8], v: [-3.9, 3.9], at: [-31.7, 0] };
+
 /** Take the desks, chairs and cupboards out of those rooms. `fl` is data/floors.json, before anything is built. */
 export function clearRooms(fl) {
-  for (const room of [OFFICE, CONTROL]) {
+  for (const room of [OFFICE, CONTROL, PRINT]) {
     const floor = fl[room.b].floors[room.f], inside = (u, v) => u > room.u[0] && u < room.u[1] && v > room.v[0] && v < room.v[1];
     for (const k of ['tables', 'chairs', 'shelves']) floor[k] = floor[k].filter(t => !inside(t[0], t[1]));
     floor.fit = (floor.fit || []).filter(t => !inside(t[1], t[2]));

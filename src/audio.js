@@ -34,6 +34,15 @@ const SOUNDS = {
   pickup: () => tone('triangle', 660, 1320, 0.09, 0.07),
   empty: () => tone('square', 120, 100, 0.05, 0.05),
   step: () => noise(0.04, 0.05, 700),
+  // the cameras being switched off: the relay drops out and the power whines away
+  shutdown: () => { noise(0.12, 0.45, 500); tone('square', 110, 40, 0.18, 0.12); tone('sawtooth', 2400, 40, 1.5, 0.07); tone('sine', 620, 30, 1.8, 0.12); },
+  screenoff: () => { tone('square', 1500, 90, 0.09, 0.05); noise(0.22, 0.14, 6000); },
+  // the printer's motors, a part clicking home, and the blaster coming to life
+  printing: () => { const f = 160 + Math.random() * 260; tone('square', f, f * 1.15, 0.13, 0.022); },
+  slot: () => { noise(0.05, 0.25, 2500); tone('triangle', 420, 900, 0.1, 0.09); },
+  powerup: () => { tone('sawtooth', 90, 1400, 0.9, 0.07); tone('sine', 220, 1760, 1.1, 0.1); setTimeout(() => noise(0.4, 0.18, 5000), 850); },
+  static: () => noise(0.6, 0.035, 5000),
+  found: () => [660, 880, 1320].forEach((f, i) => setTimeout(() => tone('triangle', f, f, 0.16, 0.08), i * 130)),
   clear: () => [0, 1, 2].forEach(i => setTimeout(() => tone('triangle', 520 * (1 + i * 0.25), 520 * (1 + i * 0.25), 0.18, 0.09), i * 110)),
 };
 export function sound(name) { if (ac && level()) SOUNDS[name](); }
