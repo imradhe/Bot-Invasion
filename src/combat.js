@@ -376,7 +376,8 @@ export function createCombat(scene, player) {
   function updateBot(b, dt) {
     const h = b.K.height;
     // far away bots are not drawn or thought about; they just keep their place in the squad
-    const far = b.state !== 'dead' && distance(b, player) > 100;
+    // a bot on a CCTV screen is drawn and keeps walking, however far off it is
+    const far = b.state !== 'dead' && distance(b, player) > 100 && !watched.some(c => distance(b, c) < 40);
     b.actor.object.visible = !far;
     if (far) { const spot = place(b.squad, b.n).at; b.x = spot.x; b.y = spot.y; b.state = 'patrol'; b.sx = undefined; b.ring.visible = b.back.visible = b.front.visible = false; return; }
     if (b.state === 'dead') {
@@ -432,6 +433,7 @@ export function createCombat(scene, player) {
         Math.cos(angleTo(player, b) - player.facing) > 0.35) damage(b, BATON.damage, player, 9);
   }
 
+  let watched = [];
   function update(dt, firing) {
     gun.cool -= dt; gun.swing -= dt; clock += dt;
     for (const q of squads) {
@@ -471,7 +473,7 @@ export function createCombat(scene, player) {
     }
   }
 
-  return {
+  return { watch: points => watched = points,
     bots, squads, gun, update, attack, reset,
     get streets() { return squadsOnStreets; },
     get destroyed() { return destroyed; },

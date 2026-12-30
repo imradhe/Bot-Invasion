@@ -28,7 +28,7 @@ export function createRegister(M) {
     const g = list.g; paper(g);
     write(g, 'Startups at CIE', 40, 80, 46, '#2a2118', 800);
     write(g, 'NAME', 40, 150, 24, '#8a7a5a', 700); write(g, 'WHERE', 420, 150, 24, '#8a7a5a', 700);
-    [['Kisan Drones', 'Ground'], ['Paperlane', 'Ground'], ['Blue Locus Robotics', 'Second'], ['Saral Health', 'Third'], ['Voltnest', 'Third']]
+    [['Kisan Drones', 'First'], ['Paperlane', 'First'], ['Blue Locus Robotics', 'Second'], ['Saral Health', 'Third'], ['Voltnest', 'Third']]
       .forEach(([name, floor], i) => {
         const y = 220 + i * 90, ours = i === 2;
         if (ours && found) { g.fillStyle = `rgba(255,210,31,${0.55 + 0.25 * found})`; g.fillRect(24, y - 46, 552, 68); }

@@ -17,7 +17,7 @@ const STEPS = [
   { mission: 1, item: 4, act: 'Take the locator', blip: true,
     card: ['THE LOCATOR', 'Every bot, live, and the places that matter.\n\nIt shows the CCTV room: B2-101.'] },
   { mission: 2, item: 5, reach: 4,
-    card: ['END OF STAGE 1', 'You are at the CCTV room. The rest comes in the next stage.'] },
+    card: ['END OF STAGE 1', 'You are at the CCTV room. Press F at the desk to watch the cameras. The rest comes in the next stage.'] },
 ];
 const MISSIONS = { 1: 'Find Blue Locus Robotics in CIE', 2: 'Turn off the cameras' };
 // hints come up one at a time, each only once
@@ -44,12 +44,22 @@ export function createStory({ scene, player, M, TH, message, showCards, hunted }
     return [o.id, { x, y, h, label: o.label }];
   }));
   const start = items.get(START_ITEM) || { ...M.places.start, h: 0 };
-  const fresh = () => ({ step: 0, x: start.x, y: start.y, h: 0, cards: 0, money: 0, parts: {}, seen: [], unread: [], hinted: [], time: OPENS });
+  const fresh = () => ({ step: 0, x: start.x, y: start.y, h: 0, cards: 0, money: 0, parts: {}, seen: [], unread: [], hinted: [], time: OPENS, hp: 100 });
+  // a checkpoint is everything you had at that moment, and being knocked out (or reloading) takes you back to it
+  const KEPT = ['x', 'y', 'h', 'hp', 'time', 'cards', 'money', 'parts'];
+  const snapshot = from => JSON.parse(JSON.stringify(Object.fromEntries(KEPT.map(k => [k, from[k]]))));
   let state = fresh(), saved = false;
+  function rewind() {
+    Object.assign(state, snapshot(state.kept));
+    // a first find you were never told about is still to come
+    state.seen = state.seen.filter(kind => !state.unread.includes(kind)); state.unread = [];
+  }
   try {
     const s = JSON.parse(localStorage.getItem(SAVE));
     if (s && Number.isInteger(s.step)) { state = { ...state, ...s }; saved = true; }
   } catch { /* a broken or blocked save just means a new game */ }
+  state.kept ||= snapshot(state);
+  if (saved) rewind();
   const save = () => { try { localStorage.setItem(SAVE, JSON.stringify(state)); } catch { /* private windows */ } };
 
   // ---------- things in the world ----------
@@ -113,7 +123,9 @@ export function createStory({ scene, player, M, TH, message, showCards, hunted }
   function advance() {
     const s = step(), at = goal();
     state.step++;
-    Object.assign(state, { x: player.x, y: player.y, h: player.h });
+    // what you come back to if you are knocked out
+    Object.assign(state, { x: player.x, y: player.y, h: player.h, hp: Math.max(1, Math.ceil(player.hp)) });
+    state.kept = snapshot(state);
     save(); refresh(); sound('alert');
     if (s.card) showCards([{ title: s.card[0], text: s.card[1], button: 'Continue', bare: true }]);
     else if (step().mission !== s.mission) message(`Mission ${step().mission}: ${MISSIONS[step().mission]}`);
@@ -188,7 +200,7 @@ export function createStory({ scene, player, M, TH, message, showCards, hunted }
     /** The first hints, once you are on your feet. */
     begin: () => hint('move', 'sneak', 'weapon'),
     get saved() { return saved; },
-    get checkpoint() { return { x: state.x, y: state.y, h: state.h }; },
+    get checkpoint() { return { x: state.x, y: state.y, h: state.h, hp: state.hp }; },
     get armed() { return state.step > 0; },
     get locator() { return state.step > LOCATOR_STEP; },
     refresh,
@@ -197,16 +209,16 @@ export function createStory({ scene, player, M, TH, message, showCards, hunted }
     restart() { try { localStorage.removeItem(SAVE); } catch { /* nothing to clear */ } location.reload(); },
     /** F pressed: use whatever is in reach. */
     interact() {
-      if (!(step()?.act && goal() && near(goal(), 2.4))) return;
-      if (step().item !== REGISTER) return advance();
-      // the book opens first; what it tells you counts once you have closed it
-      const at = goal();
+      const at = items.get(REGISTER);
+      if (!(at && near(at, 2.4))) { if (step()?.act && goal() && near(goal(), 2.4)) advance(); return; }
+      // the register can be read at any time; on the mission to read it, it counts once you have closed it
       register.open({ x: at.x, y: TH(at.x, -at.y) + floorAt(at.x, at.y, at.h), z: -at.y }, player);
       document.body.classList.add('watching');
     },
-    prompt: () => !register.reading && step()?.act && goal() && near(goal(), 2.4) ? `F · ${step().act}` : '',
+    prompt: () => register.reading ? '' : items.get(REGISTER) && near(items.get(REGISTER), 2.4) ? 'F · Read the register'
+      : step()?.act && goal() && near(goal(), 2.4) ? `F · ${step().act}` : '',
     get reading() { return register.reading; },
-    closeBook() { if (!register.close()) return; document.body.classList.remove('watching'); advance(); },
+    closeBook() { if (!register.close()) return; document.body.classList.remove('watching'); if (step()?.item === REGISTER && step().act) advance(); },
     /** While the book is open the camera looks down at it, and you are out of the way. */
     film(dt, camera, you) { if (register.film(dt, camera)) you.visible = false; },
     get money() { return state.money; },
@@ -223,9 +235,19 @@ export function createStory({ scene, player, M, TH, message, showCards, hunted }
       document.getElementById('clock').classList.toggle('short', hour >= 15.5);
       return hour >= DEADLINE;
     },
-    /** Out of time: the first mission again from 2 PM. What you have picked up stays with you. */
+    /** Knocked out: back to the last checkpoint, and whatever was left lying about is gone. */
+    restore() {
+      rewind();
+      for (const c of loot.splice(0)) scene.remove(c.m);
+      document.getElementById('clock').classList.remove('short');
+      save(); refresh();
+    },
+    /** Out of time: the first mission again from 2 PM, with nothing, as it began. */
     retry() {
-      Object.assign(state, { step: 0, x: start.x, y: start.y, h: 0, time: OPENS });
+      const { step, x, y, h, hp, time, cards, money, parts } = fresh();
+      Object.assign(state, { step, x, y, h, hp, time, cards, money, parts, unread: [], seen: [] });
+      state.kept = snapshot(state);
+      for (const c of loot.splice(0)) scene.remove(c.m);
       document.getElementById('clock').classList.remove('short');
       save(); refresh();
     },

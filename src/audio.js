@@ -1,21 +1,26 @@
 // Every sound is synthesised, so there is nothing to download.
-let ac, muted = false;
-export function unlockAudio() { ac ||= new AudioContext(); ac.resume(); }
-export function toggleMute() { muted = !muted; return muted; }
+import { settings } from './settings.js';
+let ac, out; // every sound goes through `out`, which carries the volume
+const level = () => settings.effects ? settings.volume / 100 : 0;
+export function unlockAudio() {
+  if (!ac) { ac = new AudioContext(); out = ac.createGain(); out.connect(ac.destination); setLevel(); }
+  ac.resume();
+}
+export function setLevel() { if (out) out.gain.value = level(); }
 
 function tone(type, from, to, time, gain) {
   const o = ac.createOscillator(), g = ac.createGain(), t = ac.currentTime;
   o.type = type;
   o.frequency.setValueAtTime(from, t); o.frequency.exponentialRampToValueAtTime(to, t + time);
   g.gain.setValueAtTime(gain, t); g.gain.exponentialRampToValueAtTime(0.001, t + time);
-  o.connect(g).connect(ac.destination); o.start(); o.stop(t + time);
+  o.connect(g).connect(out); o.start(); o.stop(t + time);
 }
 function noise(time, gain, cutoff) {
   const n = Math.floor(ac.sampleRate * time), buffer = ac.createBuffer(1, n, ac.sampleRate), data = buffer.getChannelData(0);
   for (let i = 0; i < n; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / n);
   const s = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain();
   s.buffer = buffer; f.type = 'lowpass'; f.frequency.value = cutoff; g.gain.value = gain;
-  s.connect(f).connect(g).connect(ac.destination); s.start();
+  s.connect(f).connect(g).connect(out); s.start();
 }
 const SOUNDS = {
   shoot: () => tone('square', 900, 180, 0.12, 0.05),
@@ -31,4 +36,4 @@ const SOUNDS = {
   step: () => noise(0.04, 0.05, 700),
   clear: () => [0, 1, 2].forEach(i => setTimeout(() => tone('triangle', 520 * (1 + i * 0.25), 520 * (1 + i * 0.25), 0.18, 0.09), i * 110)),
 };
-export function sound(name) { if (ac && !muted) SOUNDS[name](); }
+export function sound(name) { if (ac && level()) SOUNDS[name](); }

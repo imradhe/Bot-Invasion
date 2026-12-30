@@ -3,7 +3,9 @@ import { BOUNDS, blocked, outside, floorAt, buildWorld, lineBlocked, label } fro
 import { makeActor } from './character.js';
 import { createCombat, BATON, SIGHT } from './combat.js';
 import { createDayNight } from './daynight.js';
-import { sound, unlockAudio, toggleMute } from './audio.js';
+import { sound, unlockAudio, setLevel } from './audio.js';
+import { settings, settingsPanel } from './settings.js';
+import { createCCTV } from './cctv.js';
 import { nearestFree } from './nav.js';
 import { roadKey } from './access.js';
 import { createStory } from './story.js';
@@ -31,8 +33,16 @@ const campus = await buildWorld(renderer, scene, camera, (p, text) => {
 $('load-text').textContent = 'Posting the patrols…';
 await new Promise(r => setTimeout(r, 30));
 const TH = campus.TH; // terrain height at a scene position
+// graphics: how finely the picture is drawn, and which effects go over it. The campus itself is the same on all three.
+const GRAPHICS = {
+  low: { pr: () => Math.min(devicePixelRatio, 0.75), msaa: 0, ao: false, bloom: false },
+  medium: { pr: () => Math.min(devicePixelRatio, Math.max(campus.q.pr, 1.25)), msaa: campus.q.msaa, ao: campus.q.ao, bloom: campus.q.bloom },
+  high: { pr: () => Math.min(devicePixelRatio, 2), msaa: 4, ao: true, bloom: true },
+};
 function resize() {
-  const pr = Math.min(devicePixelRatio, Math.max(campus.q.pr, 1.25));
+  const look = GRAPHICS[settings.quality] || GRAPHICS.medium, pr = look.pr(), target = campus.post.a;
+  Object.assign(campus.post.q = { ...campus.q }, { ao: look.ao, bloom: look.bloom });
+  if (target.samples !== look.msaa) { target.samples = look.msaa; target.dispose(); }
   idle = 0;
   renderer.setPixelRatio(pr); renderer.setSize(innerWidth, innerHeight); campus.post.size(innerWidth, innerHeight, pr);
   camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
@@ -59,15 +69,25 @@ player.hit = (amount, from) => {
   if (player.hp <= 0 || player.roll > 0 || player.safe < 0 || Math.abs(player.h - (from?.h || 0)) > 1.8) return; // nothing reaches through a floor
   player.hp = Math.max(0, player.hp - amount); player.safe = 0; character.flash(); sound('hurt');
   $('hurt').style.opacity = 0.7; setTimeout(() => $('hurt').style.opacity = 0, 120);
-  if (!player.hp) { firing = false; setTimeout(() => show('KNOCKED OUT', 'You wake up back where you started.', 'Get back up'), 1200); }
+  if (!player.hp) { firing = false; setTimeout(() => show('KNOCKED OUT', 'You wake up at your last checkpoint, with only what you had there.', 'Get back up'), 1200); }
 };
 const START = { x: 0, y: 0 };
 function message(text) {
   $('message').textContent = text; clearTimeout(message.timer);
   message.timer = setTimeout(() => $('message').textContent = '', 3000);
 }
+const panel = settingsPanel(changed => {
+  if (changed === 'quality') resize();
+  setLevel(); idle = 0;
+  if (changed === 'effects' || changed === 'volume') { unlockAudio(); sound('pickup'); }
+});
+function openCCTV() {
+  firing = aiming = false; Object.keys(keys).forEach(k => keys[k] = false);
+  cctv.show(lock); document.exitPointerLock?.();
+}
 function show(title, text, button, bare) {
-  $('controls').hidden = !!bare;
+  cctv.close(false);
+  panel.offer(!bare);
   paused = true; firing = aiming = false; Object.keys(keys).forEach(k => keys[k] = false);
   document.exitPointerLock?.();
   $('title').textContent = title; $('text').textContent = text; $('go').textContent = button; $('menu').hidden = false;
@@ -89,9 +109,10 @@ $('go').onclick = () => {
     Object.assign(player, START, { hp: 100, stamina: 1, roll: 0, safe: -3, h: floorAt(START.x, START.y), shown: floorAt(START.x, START.y) });
     combat.reset(); aim(); follow(0, true);
   } else if (player.hp <= 0) {
+    story.restore(); clock.time = story.time / 24;
     const p = story.checkpoint, h = floorAt(p.x, p.y, p.h);
     // a few seconds' grace, so you are not knocked out again while getting your bearings
-    Object.assign(player, p, { hp: 100, stamina: 1, roll: 0, safe: -3, h, shown: h }); combat.reset(); aim(); follow(0, true);
+    Object.assign(player, p, { stamina: 1, roll: 0, safe: -3, h, shown: h }); combat.reset(); aim(); follow(0, true);
   }
   paused = false; $('menu').hidden = true; $('go').blur();
   lock();
@@ -118,18 +139,26 @@ const keys = {};
 // ---------- the locator: the whole campus, every bot and the places that matter ----------
 const ground = M.boundary.flat();
 const edge = { x0: Math.min(...ground.map(p => p[0])) - 20, x1: Math.max(...ground.map(p => p[0])) + 20, y0: Math.min(...ground.map(p => p[1])) - 20, y1: Math.max(...ground.map(p => p[1])) + 20 };
+// how far in you are, and the spot in the middle of the screen
+const chart = { zoom: 1, x: 0, y: 0, scale: 1 };
 function drawMap() {
   const c = $('locator-map'), w = edge.x1 - edge.x0, h = edge.y1 - edge.y0, g = c.getContext('2d');
-  const zoom = Math.min((innerWidth - 40) / w, (innerHeight - 90) / h); // screen pixels per metre
-  c.width = w * zoom; c.height = h * zoom;
-  g.drawImage(map, edge.x0 - BOUNDS[0], BOUNDS[3] - edge.y1, w, h, 0, 0, c.width, c.height);
-  const dot = (p, color, r) => { g.beginPath(); g.arc((p.x - edge.x0) * zoom, (edge.y1 - p.y) * zoom, r, 0, 7); g.fillStyle = color; g.fill(); g.strokeStyle = '#000'; g.stroke(); };
+  const fit = Math.min((innerWidth - 40) / w, (innerHeight - 90) / h);
+  c.width = w * fit; c.height = h * fit;
+  const zoom = chart.scale = fit * chart.zoom; // screen pixels per metre
+  // never slid past the edge of the campus
+  const spanX = c.width / zoom / 2, spanY = c.height / zoom / 2;
+  chart.x = THREE.MathUtils.clamp(chart.x, edge.x0 + spanX, edge.x1 - spanX);
+  chart.y = THREE.MathUtils.clamp(chart.y, edge.y0 + spanY, edge.y1 - spanY);
+  const sx = x => (x - chart.x) * zoom + c.width / 2, sy = y => (chart.y - y) * zoom + c.height / 2;
+  g.drawImage(map, sx(X0), sy(Y1), (X1 - X0) * zoom, (Y1 - Y0) * zoom);
+  const dot = (p, color, r) => { g.beginPath(); g.arc(sx(p.x), sy(p.y), r, 0, 7); g.fillStyle = color; g.fill(); g.strokeStyle = '#000'; g.stroke(); };
   for (const b of combat.bots) if (b.state !== 'dead') dot(b, b.K.tint, b.kind === 'red' ? 5 : 3.5);
   { // key places
     g.font = 'bold 11px system-ui'; g.textAlign = 'center';
     const taken = []; // boxes already written in, so names never sit on each other
     for (const k of M.places.keyRooms || []) {
-      const p = { x: k.at[0], y: k.at[1] }, x = (p.x - edge.x0) * zoom, from = (edge.y1 - p.y) * zoom;
+      const p = { x: k.at[0], y: k.at[1] }, x = sx(p.x), from = sy(p.y);
       const half = g.measureText(k.name).width / 2 + 3;
       const free = y => !taken.some(t => Math.abs(t.x - x) < t.half + half && Math.abs(t.y - y) < 13);
       let y = from - 7;
@@ -150,27 +179,52 @@ function openLocator() {
   paused = true; firing = aiming = false; Object.keys(keys).forEach(k => keys[k] = false);
   locating = true; document.exitPointerLock?.();
   $('menu').hidden = true; $('locator').hidden = false;
+  Object.assign(chart, { zoom: 1, x: (edge.x0 + edge.x1) / 2, y: (edge.y0 + edge.y1) / 2 });
   drawMap();
 }
+// zoom about a point on the map (the middle unless the pointer says otherwise), so that it stays put
+function zoomMap(by, px, py) {
+  const c = $('locator-map'), dx = (px ?? c.width / 2) - c.width / 2, dy = (py ?? c.height / 2) - c.height / 2;
+  const next = THREE.MathUtils.clamp(chart.zoom * by, 1, 8), grow = next / chart.zoom;
+  chart.x += dx / chart.scale * (1 - 1 / grow); chart.y -= dy / chart.scale * (1 - 1 / grow);
+  chart.zoom = next; drawMap();
+}
+addEventListener('wheel', e => { // only the full-screen locator zooms: the radar in the corner stays as it is
+  if (!locating) return;
+  e.preventDefault();
+  const by = Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015)); // ctrl is what a trackpad pinch sends
+  const box = $('locator-map').getBoundingClientRect();
+  zoomMap(by, e.clientX - box.left - $('locator-map').clientLeft, e.clientY - box.top - $('locator-map').clientTop);
+}, { passive: false });
+$('locator-map').onpointerdown = e => $('locator-map').setPointerCapture(e.pointerId);
+$('locator-map').onpointermove = e => { // drag to look around
+  if (!(e.buttons & 1)) return;
+  chart.x -= e.movementX / chart.scale; chart.y += e.movementY / chart.scale; drawMap();
+};
 function closeLocator() {
   $('locator').hidden = true; locating = false; paused = false; lock();
 }
 
 addEventListener('keydown', e => {
-  if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault();
+  if ((e.code.startsWith('Arrow') || e.code === 'Space') && !e.target.matches?.('input')) e.preventDefault();
   if (cinema) return e.code === 'Escape' ? cinema.skip() : undefined;
-  if (locating) return e.code === 'Escape' || e.code === 'KeyL' ? closeLocator() : undefined;
+  const step = ['Equal', 'NumpadAdd'].includes(e.code) ? 1.25 : ['Minus', 'NumpadSubtract'].includes(e.code) ? 0.8 : 0;
+  if (locating) return step ? zoomMap(step) : e.code === 'Escape' || e.code === 'KeyL' ? closeLocator() : undefined;
   if (canteen.open && e.code === 'Escape') return canteen.close();
+  if (cctv.open) return cctv.key(e.code);
   if (e.code === 'KeyP' || e.code === 'Escape') return paused ? $('go').click() : show('Paused', '', 'Resume');
   if (canteen.open) return canteen.key(e.code);
   if (paused || player.hp <= 0) return;
   if (story.reading) return ['KeyF', 'Enter', 'Space'].includes(e.code) && !e.repeat ? story.closeBook() : undefined;
   if (e.code === 'KeyE' && !e.repeat) return canteen.enter();
   if (e.code === 'KeyL') return openLocator();
-  if (e.code === 'KeyF' && !e.repeat) { story.interact(); if (paused) return; }
+  if (e.code === 'KeyF' && !e.repeat) {
+    if (cctv.near()) return openCCTV();
+    story.interact(); if (paused) return;
+  }
   if (e.code === 'KeyC') { player.sneaking = !player.sneaking; message(player.sneaking ? 'Sneaking' : 'Standing'); }
   if (e.code === 'KeyV') view.distance = view.distance < 7 ? 8 : view.distance < 10 ? 12 : 5;
-  if (e.code === 'KeyM') message(toggleMute() ? 'Sound off' : 'Sound on');
+  if (e.code === 'KeyM') { settings.effects = !settings.effects; setLevel(); panel.show(); message(settings.effects ? 'Sound on' : 'Sound off'); }
   if (e.code === 'Space' && !e.repeat && !player.air && drop === null) { player.lift = 4.6; player.air = true; player.h += 0.05; }
   if (e.code === 'KeyQ' && !e.repeat && player.roll <= 0 && player.stamina > 0.25) {
     player.roll = 0.35; player.stamina -= 0.25;
@@ -190,12 +244,13 @@ function lock() { if (!noLock && !locked()) canvas.requestPointerLock?.()?.catch
 document.addEventListener('pointerlockerror', refused);
 document.addEventListener('pointerlockchange', () => {
   if (locked()) everLocked = true;
-  else if (!paused && player.hp > 0) show('Paused', '', 'Resume');
+  else if (!paused && player.hp > 0 && !cctv.open) show('Paused', '', 'Resume');
 });
 addEventListener('mousemove', e => {
   if (paused || !(locked() || (noLock && e.buttons))) return;
-  view.yaw += e.movementX * 0.0025;
-  view.pitch = THREE.MathUtils.clamp(view.pitch + e.movementY * 0.002, -0.2, 1.2);
+  const turn = settings.sensitivity / 100;
+  view.yaw += e.movementX * 0.0025 * turn;
+  view.pitch = THREE.MathUtils.clamp(view.pitch + e.movementY * 0.002 * turn * (settings.invert ? -1 : 1), -0.2, 1.2);
 });
 canvas.addEventListener('contextmenu', e => e.preventDefault());
 canvas.addEventListener('mousedown', e => {
@@ -218,9 +273,16 @@ function move(dx, dy) {
     const q = { x: player.x + dx / n, z: -(player.y + dy / n) };
     campus.world.resolve(q, 0.3, player.h);
     if (outside(q.x, -q.z, RADIUS)) return;
-    player.x = q.x; player.y = -q.z;
     // the amphitheatre stage is a knee-high step: walk straight up onto it
-    const climb = Math.hypot(player.x + 111.8, player.y - 290.7) < 17 ? 0.8 : 0.5;
+    const climb = Math.hypot(q.x + 111.8, -q.z - 290.7) < 17 ? 0.8 : 0.5;
+    // You cannot walk off a ledge (the side of a flight, the back of a landing), only jump off it: slide along it instead
+    const ledge = (x, y) => !player.air && player.h - floorAt(x, y, player.h, climb) > 0.7;
+    if (ledge(q.x, -q.z)) {
+      if (!ledge(q.x, player.y)) q.z = -player.y;
+      else if (!ledge(player.x, -q.z)) q.x = player.x;
+      else return;
+    }
+    player.x = q.x; player.y = -q.z;
     if (!player.air) { const g = floorAt(player.x, player.y, player.h, climb); if (Math.abs(g - player.h) < climb + 0.05) player.h = g; }
   }
 }
@@ -370,19 +432,23 @@ function render(dt) {
     o.position.y += TH(o.position.x, o.position.z) + floor; const up = TH(o.position.x, o.position.z) + floor; lifted.push(o, o.position.y - up);
   }
   renderer.info.reset();
-  campus.post.render(1 + (inside ? 0.06 : 0) + 0.55 * clock.night, time);
+  const exposure = (1 + (inside ? 0.06 : 0) + 0.55 * clock.night) * settings.brightness / 100;
+  if (!cctv.open) { campus.post.render(exposure, time); cctv.ambient(dt); }
+  else if (!cctv.monitor(exposure)) { cctv.close(true); message('Something hit you'); }
   for (let i = 0; i < lifted.length; i += 2) lifted[i].position.y = lifted[i + 1];
   lifted.length = 0;
 }
 
 // ---------- radar: the campus drawn once, then cropped around the player ----------
 const [X0, X1, Y0, Y1] = BOUNDS;
-const map = document.createElement('canvas'); map.width = X1 - X0; map.height = Y1 - Y0;
+const FINE = 3; // pixels to a metre in the drawn map, so that it stays sharp zoomed in
+const map = document.createElement('canvas'); map.width = (X1 - X0) * FINE; map.height = (Y1 - Y0) * FINE;
 {
   const g = map.getContext('2d');
+  g.scale(FINE, FINE);
   const path = rings => { g.beginPath(); for (const r of rings) { r.forEach(([x, y], i) => g[i ? 'lineTo' : 'moveTo'](x - X0, Y1 - y)); g.closePath(); } };
   const line = pts => { g.beginPath(); pts.forEach(([x, y], i) => g[i ? 'lineTo' : 'moveTo'](x - X0, Y1 - y)); g.stroke(); };
-  g.fillStyle = '#3d5236'; g.fillRect(0, 0, map.width, map.height);
+  g.fillStyle = '#3d5236'; g.fillRect(0, 0, X1 - X0, Y1 - Y0);
   g.fillStyle = '#77746c'; for (const polys of Object.values(M.surf)) for (const r of polys) { path(r); g.fill(); }
   g.lineCap = g.lineJoin = 'round';
   for (const r of M.roads) { g.strokeStyle = r.s === 'asphalt' ? '#c9c9c9' : '#98938a'; g.lineWidth = r.w; line(r.p); }
@@ -398,7 +464,7 @@ function radar() {
   mini.clearRect(0, 0, RW, RH);
   mini.save();
   mini.translate(RW / 2, RH / 2); mini.rotate(-view.yaw); mini.scale(1.3, 1.3);
-  mini.drawImage(map, -(player.x - X0), -(Y1 - player.y));
+  mini.drawImage(map, -(player.x - X0), -(Y1 - player.y), X1 - X0, Y1 - Y0);
   const dot = (p, color, r) => {
     mini.fillStyle = color; mini.strokeStyle = '#000'; mini.beginPath(); mini.arc(p.x - player.x, player.y - p.y, r, 0, 7); mini.fill(); mini.stroke();
   };
@@ -430,7 +496,7 @@ function hud(now) {
   $('radar').hidden = !story.locator; // no map until you have the locator
   radar();
   story.marker($('way'), camera);
-  $('prompt').textContent = story.prompt() || canteen.prompt();
+  $('prompt').textContent = story.prompt() || (cctv.near() ? 'F · Watch the cameras' : '') || canteen.prompt();
   $('health').style.width = `${player.hp}%`;
   $('health').style.background = player.hp > 60 ? '#53c653' : player.hp > 30 ? '#ffb020' : '#ff3b30';
   $('health-text').textContent = Math.ceil(player.hp);
@@ -447,6 +513,7 @@ function hud(now) {
 }
 
 const combat = createCombat(scene, player);
+const cctv = createCCTV({ scene, M, renderer, campus, TH, player, you: character.object, combat });
 const story = createStory({ scene, player, M, TH, message, showCards,
   hunted: () => combat.bots.some(b => ['alert', 'chase', 'windup'].includes(b.state)) });
 combat.onDeath = story.drop;
