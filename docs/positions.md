@@ -37,8 +37,8 @@ Starred on the floor maps. Press **K** to see and edit them.
 |---|---|---|---|
 | 2 | Cricket bat | Outdoors, on the road in front of Bakul Mess | -98, 293 |
 | 3 | CIE Front Desk: visitors' register | Vindhya, first floor, by C4 Front Desk | 120, 55 |
-| 4 | Blue Locus Robotics office: the Locator | Vindhya, second floor, CIE Lab 1 | 102, 69 |
-| 5 | CCTV Control Room: cameras | Vindhya, first floor, by IT Staff Workstations [B2-101] | 121, -26 |
+| 4 | Blue Locus Robotics office: the Locator | Vindhya, second floor, Blue Locus Robotics [C5-202] | 102, 69 |
+| 5 | CCTV Control Room: cameras | Vindhya, first floor, CCTV Control Room [B2-101] | 121, -26 |
 | 6 | Laser shield switch | Vindhya, first floor, by IT Staff Common Work Area [B2-101/A] | 126, -22 |
 | 7 | 3D printer | Vindhya, first floor, by 3D Printing Lab [B3-102] | 119, 5 |
 | 8 | Laser shield (red building door) | Himalaya, first floor, by D Block Entrance | -8, 29 |

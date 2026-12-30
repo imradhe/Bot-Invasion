@@ -34,7 +34,7 @@ export function labBeyond(d, n, rooms, ok) {
   return here && /cabin|office|toilet|store|service|meeting|conference|discussion|cubicle/i.test(here[1][0]) ? null : far[1];
 }
 // labs entered through an open gap rather than a door: the plate goes on the wall beside it. floor, room, u, v, facing along v
-export const OPEN = { vindhya: [[1, 'CIE Lab 1', 17.3, 33.02, -1], [2, 'CIE Workspace', 17.5, 31.7, 1], [2, 'CIE Workspace', 17.5, 34.6, -1], [2, 'ISWOC Lab', -72.4, 34.35, -1]] };
+export const OPEN = { vindhya: [[1, 'Blue Locus Robotics', 17.3, 33.02, -1], [2, 'CIE Workspace', 17.5, 31.7, 1], [2, 'CIE Workspace', 17.5, 34.6, -1], [2, 'ISWOC Lab', -72.4, 34.35, -1]] };
 // corridors that belong to one centre: its name goes over the doors at both ends. floor, name, u, v of the door
 export const WINGS = { vindhya: [[0, 'CSTAR', -52.5, -34], [0, 'CSTAR', -4.1, -34], [1, 'SPCRC', -52.5, -34], [1, 'SPCRC', -4.1, -34], [2, 'CCNSB', -52.5, -34], [2, 'CCNSB', -4.1, -34]] };
 const KOHLI = [ // floor, lab, centre, wing
