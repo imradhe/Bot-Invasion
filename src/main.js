@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { camH } from '../vendor/iiith3d/terrain.js';
 import { BOUNDS, blocked, outside, floorAt, buildWorld, lineBlocked, label, addSolid } from './world.js';
 import { makeActor } from './character.js';
 import { createCombat, BATON, SIGHT } from './combat.js';
@@ -93,23 +94,55 @@ player.hit = (amount, from) => {
 const START = { x: 0, y: 0 };
 // ---------- cheats ----------
 let jumping = false; // the map is up to pick a place to land
-const cheats = createCheats({
-  closed() { paused = false; lock(); },
-  used(code, on) {
-    if (code === 'JUMP') { jumping = locating = true; $('menu').hidden = true; showMap(); $('locator').firstElementChild.textContent = 'JUMP · click where you want to land · scroll to zoom, drag to move · Esc to cancel'; return; }
-    paused = false; lock();
-    if (code === 'HEALTH' && on) player.hp = 100;
-    if (code === 'FLY' && !on) land(player.x, player.y, false);
-    message(`${code} ${on ? 'on' : 'off'}`);
-  },
+const cheats = createCheats((code, about, on) => {
+  if (code === 'JUMP') {
+    paused = jumping = locating = true; firing = aiming = false; Object.keys(keys).forEach(k => keys[k] = false);
+    document.exitPointerLock?.(); showMap();
+    $('locator').firstElementChild.textContent = 'JUMP · click where you want to land · scroll to zoom, drag to move · Esc to cancel';
+    return;
+  }
+  if (code === 'HEALTH' && on) player.hp = 100;
+  if (code === 'FLY') {
+    // pressing F has only just landed you: the rest of the word must not take off again
+    if (performance.now() - landedAt < 2000) { cheats.on.fly = false; return; }
+    if (on) takeOff(); else touchDown();
+  }
+  sound('pickup'); message(`Cheat ${on ? 'activated' : 'off'}: ${about}`);
 });
-function openCheats() {
-  paused = true; firing = aiming = false; Object.keys(keys).forEach(k => keys[k] = false);
-  document.exitPointerLock?.(); cheats.show();
+// ---------- flying, as IIITH3D does it ----------
+const FLY = 16, FLY_FAST = 60, CEILING = 400;
+const wing = new THREE.Vector3(); // velocity: x east, y up, z north
+let landedAt = -1e9;
+function takeOff() { wing.set(player.wx, 0, player.wy); view.pitch = 0; drop = null; player.roll = 0; } // level, so W flies straight on
+function touchDown() {
+  view.pitch = THREE.MathUtils.clamp(view.pitch, -0.2, 1.2); player.wx = player.wy = 0;
+  land(player.x, player.y, false); // and fall from where you are
+}
+/** W flies where you look, up or down included; Space rises, C sinks, Shift is faster. Nothing is in the way. */
+function fly(dt) {
+  const side = !!(keys.KeyD || keys.ArrowRight) - !!(keys.KeyA || keys.ArrowLeft);
+  const ahead = !!(keys.KeyW || keys.ArrowUp) - !!(keys.KeyS || keys.ArrowDown);
+  const up = !!keys.Space - !!(keys.KeyC || keys.ControlLeft);
+  const speed = keys.ShiftLeft || keys.ShiftRight ? FLY_FAST : FLY, long = Math.max(1, Math.hypot(ahead, side));
+  const f = ahead / long, r = side / long, sin = Math.sin(view.yaw), cos = Math.cos(view.yaw), tilt = Math.cos(view.pitch);
+  const want = new THREE.Vector3((sin * f * tilt + cos * r) * speed, (up - Math.sin(view.pitch) * f) * speed, (cos * f * tilt - sin * r) * speed);
+  wing.lerp(want, 1 - Math.exp(-dt * 7));
+  // level flight stays level over hills; high up, the ground's small bumps are averaged out
+  const before = camH(player.x, -player.y, player.h);
+  const [x0, x1, y0, y1] = BOUNDS;
+  player.x = THREE.MathUtils.clamp(player.x + wing.x * dt, x0, x1); player.y = THREE.MathUtils.clamp(player.y + wing.z * dt, y0, y1);
+  player.h = THREE.MathUtils.clamp(player.h + wing.y * dt + before - camH(player.x, -player.y, player.h), 0, CEILING);
+  player.air = true; player.lift = 0; player.shown = player.h; player.top = undefined; player.speed = player.pace = 0;
+  if (Math.hypot(wing.x, wing.z) > 0.5) player.facing = Math.atan2(wing.x, -wing.z);
 }
 /** Put you down at (x, y), moved out of any wall or closed building. From the air you fall; a jump sets you on the ground. */
 function land(x, y, jumped) {
-  if (outside(x, y, RADIUS)) { ({ x, y } = nearestFree(x, y, 0.6)); jumped = true; }
+  // far out past the boundary there is nothing free close by: come in towards the middle until there is
+  for (let i = 0; i < 200 && outside(x, y, RADIUS); i++) {
+    const near = nearestFree(x, y, 0.6);
+    if (!outside(near.x, near.y, RADIUS)) ({ x, y } = near);
+    else { const d = Math.hypot(M.places.start.x - x, M.places.start.y - y) || 1; x += (M.places.start.x - x) / d * 15; y += (M.places.start.y - y) / d * 15; }
+  }
   player.x = x; player.y = y; player.lift = 0; player.air = !jumped; player.guard = null;
   if (jumped) Object.assign(player, { h: floorAt(x, y), shown: floorAt(x, y), top: undefined, wx: 0, wy: 0 });
 }
@@ -361,14 +394,22 @@ addEventListener('keydown', e => {
   if (skip) return sceneKey(e, skip);
   const step = ['Equal', 'NumpadAdd'].includes(e.code) ? 1.25 : ['Minus', 'NumpadSubtract'].includes(e.code) ? 0.8 : 0;
   if (locating) return step ? zoomMap(step) : e.code === 'Escape' || code === 'KeyL' ? closeLocator() : undefined;
+  // cheat codes are typed straight into the game
+  if (!paused && player.hp > 0 && !canteen.open && !cctv.open && !story.reading && !e.repeat && cheats.type(e.code)) {
+    if (!paused && ['KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(code)) keys[code] = true; // still walking
+    return;
+  }
   if (canteen.open && e.code === 'Escape') return canteen.close();
   if (cctv.open) return cctv.key(e.code); // the cameras keep their own keys
   if (e.code === 'KeyP' || e.code === 'Escape') return !paused ? show('Paused', '', 'Resume') : $('go').click();
   if (canteen.open) return canteen.key(code);
   if (paused || player.hp <= 0) return;
   lock(); // should the mouse have got loose, any key takes it back
-  if ((code === 'KeyT' || code === 'Backquote') && !story.reading) { e.preventDefault(); return openCheats(); }
   if (story.reading) return ['KeyF', 'Enter', 'Space'].includes(code) && !e.repeat ? story.closeBook() : undefined;
+  if (code === 'KeyF' && cheats.on.fly) {
+    if (e.repeat) return;
+    cheats.on.fly = false; landedAt = performance.now(); touchDown(); return message('Walking');
+  }
   if (code === 'KeyE' && !e.repeat) return atMess() && story.kiosk() ? undefined : canteen.enter();
   if (code === 'KeyL') return openLocator();
   if (code === 'KeyI' && !e.repeat) return openRoller();
@@ -420,7 +461,8 @@ addEventListener('mousemove', e => {
   if (paused || !(locked() || (noLock && e.buttons))) return;
   const turn = settings.sensitivity / 100;
   view.yaw += e.movementX * 0.0025 * turn;
-  view.pitch = THREE.MathUtils.clamp(view.pitch + e.movementY * 0.002 * turn * (settings.invert ? -1 : 1), -0.2, 1.2);
+  const [low, high] = cheats.on.fly ? [-1.35, 1.35] : [-0.2, 1.2]; // in the air you can look right up and down
+  view.pitch = THREE.MathUtils.clamp(view.pitch + e.movementY * 0.002 * turn * (settings.invert ? -1 : 1), low, high);
 });
 canvas.addEventListener('contextmenu', e => e.preventDefault());
 canvas.addEventListener('mousedown', e => {
@@ -438,10 +480,6 @@ function face() { player.facing = Math.PI - view.yaw; }
 // slide along walls as the reference's walker does, climbing steps and stairs
 function move(dx, dy) {
   if (drop !== null) return; // no steering through walls on the way down
-  if (cheats.on.fly) { // over walls and roofs, but not off the map
-    player.x = THREE.MathUtils.clamp(player.x + dx, edge.x0, edge.x1); player.y = THREE.MathUtils.clamp(player.y + dy, edge.y0, edge.y1);
-    return;
-  }
   const n = Math.ceil(Math.hypot(dx, dy) / 0.15) || 1;
   for (let i = 0; i < n; i++) {
     const q = { x: player.x + dx / n, z: -(player.y + dy / n) };
@@ -471,11 +509,6 @@ const byStairs = () => campus.world.stairs.some(s => {
 });
 // jumping and falling
 function gravity(dt) {
-  if (cheats.on.fly) {
-    player.air = true; player.lift = 0; drop = null;
-    player.h = THREE.MathUtils.clamp(player.h + (!!keys.Space - !!keys.KeyC) * 9 * dt, 0, 80);
-    return;
-  }
   if (drop !== null) { // straight down to the ground, past any roof or upper floor
     player.lift -= 13 * dt; player.h += player.lift * dt;
     if (player.h <= drop) { player.h = drop; player.lift = 0; player.air = false; drop = null; }
@@ -507,14 +540,15 @@ function update(dt) {
   if (running) player.sneaking = false;
   player.stamina = THREE.MathUtils.clamp(player.stamina + (running && !cheats.on.fast ? -0.16 : 0.16) * dt, 0, 1);
 
-  const target = (len ? (running ? RUN : player.sneaking ? SNEAK : WALK) : 0) * (cheats.on.fly || cheats.on.fast ? 3 : 1);
+  const target = (len ? (running ? RUN : player.sneaking ? SNEAK : WALK) : 0) * (cheats.on.fast ? 3 : 1);
   // build up and shed speed instead of starting, stopping and turning on the spot
   const ease = 1 - Math.exp(-dt * (len ? 11 : 15));
   player.wx += ((len ? dx / len : 0) * target - player.wx) * ease;
   player.wy += ((len ? dy / len : 0) * target - player.wy) * ease;
   player.speed = Math.hypot(player.wx, player.wy);
   const before = [player.x, player.y];
-  if (player.roll > 0) {
+  if (cheats.on.fly) fly(dt);
+  else if (player.roll > 0) {
     player.roll -= dt;
     move(player.rx * ROLL * dt, player.ry * ROLL * dt);
   } else if (player.speed > 0.05) {
@@ -526,7 +560,7 @@ function update(dt) {
   // animate from the distance really covered, so walking into a wall does not keep striding
   player.vx = (player.x - before[0]) / dt; player.vy = (player.y - before[1]) / dt;
   const moved = Math.hypot(player.vx, player.vy);
-  gravity(dt);
+  if (!cheats.on.fly) gravity(dt);
   // ease the true height, not the height above the ground: under built steps the ground itself is lumpy
   const under = TH(player.x, -player.y), top = under + player.h;
   player.top = player.air || player.top === undefined || Math.abs(top - player.top) > 1.5 ? top : player.top + (top - player.top) * (1 - Math.exp(-dt * 12));
@@ -567,8 +601,8 @@ function clearance(pitch, distance) {
 }
 function follow(dt, snap) {
   const base = TH(player.x, -player.y) + (snap ? player.h : player.shown);
-  const hall = works.inside(player); // the factory is tall: more room for the camera than a corridor
-  const distance = inside ? Math.min(view.distance, 3.4) : hall ? Math.min(view.distance, 6) : aiming ? view.distance * 0.6 : view.distance, pitch = inside ? Math.min(view.pitch, 0.4) : hall ? Math.min(view.pitch, 0.6) : view.pitch;
+  const hall = !cheats.on.fly && works.inside(player), indoors = inside && !cheats.on.fly; // the factory is tall: more room for the camera than a corridor
+  const distance = indoors ? Math.min(view.distance, 3.4) : hall ? Math.min(view.distance, 6) : aiming ? view.distance * 0.6 : view.distance, pitch = indoors ? Math.min(view.pitch, 0.4) : hall ? Math.min(view.pitch, 0.6) : view.pitch;
   look.set(player.x, base + 1.45, -player.y);
   const clear = clearance(pitch, distance);
   reach = snap || clear < reach ? clear : THREE.MathUtils.damp(reach, clear, 4, dt);
@@ -577,7 +611,7 @@ function follow(dt, snap) {
   const close = Math.max(0, 3 - reach * distance);
   camera.position.y += close * 0.4; look.y += close * 0.25;
   character.object.visible = reach * distance > 1.9; // otherwise your own head fills the screen
-  if (inside) camera.position.y = Math.min(camera.position.y, base + 2.7);
+  if (indoors) camera.position.y = Math.min(camera.position.y, base + 2.7);
   else if (hall) camera.position.y = Math.min(camera.position.y, base + 5.5);
   camera.position.y = Math.max(camera.position.y, TH(camera.position.x, camera.position.z) + 0.3);
   look.y += 0.7; // keeps the crosshair above your head
