@@ -108,14 +108,14 @@ function show(title, text, button, bare, award) {
   if (award) { locator.award(award); $('menu').dataset.tag = award === 'locator' ? '★ ACHIEVEMENT UNLOCKED' : '★ FIRST FIND'; }
   // the title and pause screens have a menu; the story's cards only their one button
   $('menu').classList.toggle('bare', !!bare);
-  $('b-inventory').hidden = $('b-brief').hidden = $('b-saves').hidden = $('fresh').hidden = newGame; // nothing to tell before the prologue
+  $('b-inventory').hidden = $('b-brief').hidden = $('b-stats').hidden = $('b-saves').hidden = $('fresh').hidden = newGame; // nothing to tell before the prologue
   paused = true; firing = aiming = false; Object.keys(keys).forEach(k => keys[k] = false);
   document.exitPointerLock?.();
   $('title').textContent = heading = title; $('text').textContent = keyText(text); $('go').textContent = button; menuPage(null); $('menu').hidden = false; select($('go')); opened = performance.now();
 }
 const queue = []; // story cards still to be read
 // the pause menu's pages: the list of buttons, or one page with a way back
-const PAGES = { brief: 'Game brief', saves: 'Saved checkpoints', controls: 'Controls', settings: 'Settings' };
+const PAGES = { brief: 'Objectives', stats: 'Stats', saves: 'Saved checkpoints', controls: 'Controls', settings: 'Settings' };
 let heading = '';
 function menuPage(page) {
   for (const id in PAGES) $(id).hidden = id !== page;
@@ -178,7 +178,10 @@ function takeKey(code) {
 }
 $('reset-keys').onclick = () => { resetKeys(); rekey(); listKeys(); };
 listKeys(); rekey();
-for (const id in PAGES) $(`b-${id}`).onclick = () => { if (id === 'saves') listSaves(); if (id === 'brief') writeBrief(); menuPage(id); if (id === 'controls') listKeys(); select(choices()[0]); };
+for (const id in PAGES) $(`b-${id}`).onclick = () => { if (id === 'saves') listSaves(); if (id === 'brief') writeBrief(); if (id === 'stats') writeStats(); menuPage(id); if (id === 'controls') listKeys(); select(choices()[0]); };
+function writeStats() {
+  $('stats').replaceChildren(...story.stats.flatMap(([what, much]) => [['dt', what], ['dd', much]].map(([tag, text]) => Object.assign(document.createElement(tag), { textContent: text }))));
+}
 function writeBrief() {
   $('brief').replaceChildren(...story.brief.map(line => write(document.createElement('li'), keyText(line))));
 }
@@ -211,13 +214,12 @@ function toCheckpoint() {
 $('go').onclick = () => {
   unlockAudio();
   if (newGame) { newGame = false; return playPrologue(); }
-  if (heading === 'MISSION 1') story.begin();
   if (queue.length) { const c = queue.shift(); $('go').blur(); return show(c.title, c.text, c.button, c.bare, c.award); }
   if (timeUp) {
     timeUp = false; story.retry(); clock.time = story.time / 24;
     Object.assign(player, START, { hp: story.checkpoint.hp, stamina: 1, roll: 0, safe: -3, h: floorAt(START.x, START.y), shown: floorAt(START.x, START.y) });
     combat.reset(); aim(); follow(0, true);
-  } else if (player.hp <= 0) toCheckpoint();
+  } else if (player.hp <= 0) { story.knocked(); toCheckpoint(); }
   locator.stop(); document.body.classList.remove('watching');
   paused = false; $('menu').hidden = true; $('go').blur();
   lock();
@@ -408,14 +410,16 @@ function move(dx, dy) {
     // the amphitheatre stage is a knee-high step: walk straight up onto it
     const climb = Math.hypot(q.x + 111.8, -q.z - 290.7) < 17 ? 0.8 : 0.5;
     // You cannot walk off a ledge (the side of a flight, the back of a landing), only jump off it: slide along it instead
-    const ledge = (x, y) => !player.air && player.h - floorAt(x, y, player.h, climb) > 0.7;
+    // on something built, hold your true height as the ground under it rises and falls
+    const feet = !player.air && player.h > 0.05 ? Math.max(0, player.h + TH(player.x, -player.y) - TH(q.x, q.z)) : player.h;
+    const ledge = (x, y) => !player.air && feet - floorAt(x, y, feet, climb) > 0.7;
     if (ledge(q.x, -q.z)) {
       if (!ledge(q.x, player.y)) q.z = -player.y;
       else if (!ledge(player.x, -q.z)) q.x = player.x;
       else return;
     }
     player.x = q.x; player.y = -q.z;
-    if (!player.air) { const g = floorAt(player.x, player.y, player.h, climb); if (Math.abs(g - player.h) < climb + 0.05) player.h = g; }
+    if (!player.air) { const g = floorAt(player.x, player.y, feet, climb); if (Math.abs(g - feet) < climb + 0.05) player.h = g; }
   }
 }
 // jumping and falling
@@ -471,7 +475,10 @@ function update(dt) {
   player.vx = (player.x - before[0]) / dt; player.vy = (player.y - before[1]) / dt;
   const moved = Math.hypot(player.vx, player.vy);
   gravity(dt);
-  player.shown = player.air || Math.abs(player.h - player.shown) > 1.5 ? player.h : player.shown + (player.h - player.shown) * (1 - Math.exp(-dt * 12));
+  // ease the true height, not the height above the ground: under built steps the ground itself is lumpy
+  const under = TH(player.x, -player.y), top = under + player.h;
+  player.top = player.air || player.top === undefined || Math.abs(top - player.top) > 1.5 ? top : player.top + (top - player.top) * (1 - Math.exp(-dt * 12));
+  player.shown = player.top - under;
   character.object.position.set(player.x, 0.08, -player.y);
   const gun = combat.gun;
   if (player.roll <= 0 && (firing || aiming || gun.swing > 0)) face();
@@ -487,7 +494,7 @@ function update(dt) {
   combat.update(dt, firing);
   story.update(dt);
   serve(dt);
-  if (landing && drop === null && (landing -= dt) <= 0) { landing = 0; sound('step'); showCards([story.intro]); }
+  if (landing && drop === null && (landing -= dt) <= 0) { landing = 0; sound('step'); story.begin(); }
   if (combat.gun.armed !== story.armed) arm();
 }
 function arm() { combat.gun.armed = story.armed; character.hold(story.armed ? 'bat' : null); }
@@ -561,8 +568,14 @@ function render(dt) {
   for (const o of scene.children) if (o.userData.game && !o.isLight) {
     const mine = o === character.object;
     const level = o.userData.level;
-    let floor = mine ? player.shown : floorAt(o.position.x, -o.position.z, level || 0, level ? 0.5 : 0.8);
-    if (!mine) { const was = o.userData.floor; if (was !== undefined && Math.abs(floor - was) < 1.5) floor = was + (floor - was) * (1 - Math.exp(-dt * 12)); o.userData.floor = floor; }
+    let floor = player.shown;
+    if (!mine) { // held and eased by true height, the same way as yours, so that a flight of steps can be climbed
+      const under = TH(o.position.x, o.position.z), was = o.userData.top;
+      const from = level || (was === undefined ? 0 : Math.max(0, was - under)); // how high it stood a moment ago
+      let top = under + floorAt(o.position.x, -o.position.z, from, level ? 0.5 : 0.8);
+      if (was !== undefined && Math.abs(top - was) < 1.5) top = was + (top - was) * (1 - Math.exp(-dt * 12));
+      o.userData.top = top; floor = top - under;
+    }
     o.position.y += TH(o.position.x, o.position.z) + floor; const up = TH(o.position.x, o.position.z) + floor; lifted.push(o, o.position.y - up);
   }
   renderer.info.reset();

@@ -22,7 +22,7 @@ const SHOTS = [
   { id: 'voicemail', d: 10, pov: 'phone', from: [0.3, 1.5, 0.35], to: [0.3, 1.5, 0.35], look: [0.3, 1.05, -0.9], text: 'A missed call from Karthik, your only friend here, and a voice message.' },
   { id: 'fetch', d: 7.5, from: [-0.7, 2.4, -2], to: [0.2, 2, -2.05], look: [1.3, 0.85, 0], text: 'Then it clicks. The brochure you got yesterday…' },
   { id: 'brochure', d: 10, pov: 'brochure', from: [1.1, 1.65, -0.6], to: [1.1, 1.65, -0.6], look: [2.1, 0.8, -0.6], text: '…from a startup in CIE.' },
-  { id: 'freak', d: 7, from: [-1.2, 2.1, 2], to: [-0.8, 1.95, 1.7], look: [0, 1.25, -2.2], text: 'The bot invasion has already begun. You freak out.' },
+  { id: 'freak', d: 7, from: [-1.2, 2.1, 2], to: [-0.8, 1.95, 1.7], look: [0, 1.25, -2.2], text: 'Robots. Outside your window. “What the… what is going on?!”' },
   { id: 'wait', d: 10, from: [1.8, 2, -1.7], to: [1.3, 1.85, -1.3], look: [-0.9, 0.9, 1], text: 'You wait for help. An hour goes by. Nobody comes.' },
   { id: 'smash', d: 8.5, from: [2.15, 2.25, -0.5], to: [2.15, 2.05, -1.3], look: [-0.3, 0.9, -1], text: 'You grab the chair and break the window…', chip: '14:00' },
   { id: 'jump', d: 5.5, from: [-3.4, 1.8, -5.6], to: [-3.9, 1.9, -6.2], look: [0, 1.2, -2.6], text: '…and jump outside.' },
