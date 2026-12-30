@@ -1,6 +1,8 @@
 // The choices made on the pause screen. They belong to the machine, not to the saved game, so they are kept apart from it.
 const KEY = 'rescue.settings.v1';
-const DEFAULTS = { quality: 'medium', effects: true, volume: 80, sensitivity: 100, invert: false, brightness: 100 };
+// a machine with little memory or few cores starts on Low; the choice can still be changed
+const weak = (navigator.deviceMemory || 8) <= 4 || (navigator.hardwareConcurrency || 8) <= 4;
+const DEFAULTS = { quality: weak ? 'low' : 'medium', effects: true, volume: 80, sensitivity: 100, invert: false, brightness: 100 };
 
 export const settings = { ...DEFAULTS };
 try {

@@ -124,6 +124,11 @@
 <script type="importmap">
 {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.188.0/examples/jsm/"}}
 </script>
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+<link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.module.js">
+<link rel="preload" href="data/world.json" as="fetch" crossorigin>
+<link rel="preload" href="data/floors.json" as="fetch" crossorigin>
+<link rel="preload" href="data/terrain.bin" as="fetch" crossorigin>
 </head>
 <body class="loading">
 <div id="loading" role="status"><h1>Bot Invasion: The IIIT Rescue</h1><div id="load-bar"><div></div></div><div id="load-text">Fetching the campus</div></div>

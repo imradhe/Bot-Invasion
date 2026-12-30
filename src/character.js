@@ -82,9 +82,11 @@ export function makeActor(kind, height, tint, silhouette = false) {
   }
 
   const hand = model.getObjectByName('arm-right');
-  let held = null, flashing = 0;
+  let held = null, flashing = 0, casting = true;
   return {
     object,
+    /** A shadow too small to see is not worth drawing. */
+    shadow(on) { if (on !== casting) { casting = on; model.traverse(o => { if (o.isMesh) o.castShadow = on; }); } },
     /** Animate the body. With armPose set, the weapon arm plays that clip instead. */
     pose(name, { once = false, speed = 1, armPose = null, armSpeed = 1, armOnce = false } = {}) {
       set('main', action(name, armPose ? 'body' : 'all'), once, speed);

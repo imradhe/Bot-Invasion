@@ -378,7 +378,9 @@ export function createCombat(scene, player) {
     // far away bots are not drawn or thought about; they just keep their place in the squad
     // a bot on a CCTV screen is drawn and keeps walking, however far off it is
     const far = b.state !== 'dead' && distance(b, player) > 100 && !watched.some(c => distance(b, c) < 40);
-    b.actor.object.visible = !far;
+    const on = watched.some(c => distance(b, c) < 40), seen = !far && (on || distance(b, player) < 60);
+    b.actor.object.visible = seen;
+    b.actor.shadow(on || distance(b, player) < 30);
     if (far) { const spot = place(b.squad, b.n).at; b.x = spot.x; b.y = spot.y; b.state = 'patrol'; b.sx = undefined; b.ring.visible = b.back.visible = b.front.visible = false; return; }
     if (b.state === 'dead') {
       b.actor.pose('die', { once: true });
@@ -409,7 +411,7 @@ export function createCombat(scene, player) {
       b.actor.object.position.set(b.sx, 0.08, -b.sy);
       b.actor.object.rotation.y = b.sf;
     }
-    b.actor.update(dt);
+    if (seen) b.actor.update(dt);
     b.ring.visible = b.state === 'windup' || b.state === 'alert';
     b.ring.material.color.set(b.state === 'alert' ? '#ffd23f' : '#ff3b30');
     b.ring.position.set(b.sx ?? b.x, 0.16, -(b.sy ?? b.y));

@@ -19,7 +19,7 @@ import { createPrologue } from './prologue.js';
 const $ = id => document.getElementById(id);
 const M = window.MAP;
 const PLANNING = new URLSearchParams(location.search).has('plan'); // plan.html reads positions: never draw
-const RADIUS = 0.4, WALK = 3, RUN = 6.5, ROLL = 10;
+const RADIUS = 0.4, WALK = 4.4, RUN = 9, SNEAK = 2.2, ROLL = 12;
 
 const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
 renderer.shadowMap.enabled = true;
@@ -39,11 +39,11 @@ const TH = campus.TH; // terrain height at a scene position
 // graphics: how finely the picture is drawn, and which effects go over it. The campus itself is the same on all three.
 const GRAPHICS = {
   low: { pr: () => Math.min(devicePixelRatio, 0.75), msaa: 0, ao: false, bloom: false },
-  medium: { pr: () => Math.min(devicePixelRatio, Math.max(campus.q.pr, 1.25)), msaa: campus.q.msaa, ao: campus.q.ao, bloom: campus.q.bloom },
+  medium: { pr: () => Math.min(devicePixelRatio, 1), msaa: 2, ao: false, bloom: true },
   high: { pr: () => Math.min(devicePixelRatio, 2), msaa: 4, ao: true, bloom: true },
 };
 function resize() {
-  const look = GRAPHICS[settings.quality] || GRAPHICS.medium, pr = look.pr(), target = campus.post.a;
+  const look = GRAPHICS[settings.quality] || GRAPHICS.medium, pr = look.pr() * sharpness, target = campus.post.a;
   Object.assign(campus.post.q = { ...campus.q }, { ao: look.ao, bloom: look.bloom });
   if (target.samples !== look.msaa) { target.samples = look.msaa; target.dispose(); }
   idle = 0;
@@ -53,6 +53,14 @@ function resize() {
 }
 let cinema = null, newGame = false, landing = 0; // the prologue while it plays, and the fall that follows it
 let idle = 0; // frames drawn since the game was paused
+// when frames come late the picture is drawn a little coarser, and sharpens again once there is time to spare
+let sharpness = 1, spent = 0, counted = 0;
+function pace(ms) {
+  spent += ms; if (++counted < 90) return;
+  const mean = spent / counted; spent = counted = 0;
+  const next = mean > 24 ? Math.max(0.6, sharpness - 0.1) : mean < 17.5 ? Math.min(1, sharpness + 0.05) : sharpness;
+  if (next !== sharpness) { sharpness = next; resize(); }
+}
 addEventListener('resize', resize); resize();
 // everything the game adds from here on moves: it is redrawn into shadows, and set on the terrain at render time
 const addStatic = scene.add.bind(scene);
@@ -328,7 +336,7 @@ function update(dt) {
   if (running) player.sneaking = false;
   player.stamina = THREE.MathUtils.clamp(player.stamina + (running ? -0.16 : 0.16) * dt, 0, 1);
 
-  const target = len ? (running ? RUN : player.sneaking ? 1.6 : WALK) : 0;
+  const target = len ? (running ? RUN : player.sneaking ? SNEAK : WALK) : 0;
   // build up and shed speed instead of starting, stopping and turning on the spot
   const ease = 1 - Math.exp(-dt * (len ? 11 : 15));
   player.wx += ((len ? dx / len : 0) * target - player.wx) * ease;
@@ -354,10 +362,10 @@ function update(dt) {
   if (player.roll <= 0 && (firing || aiming || gun.swing > 0)) face();
   character.object.rotation.y = player.facing;
   player.pace += (moved - player.pace) * (1 - Math.exp(-dt * 12));
-  player.sprinting = player.pace > (player.sprinting ? 3.6 : 4.4); // two thresholds, so the gait does not flicker
+  player.sprinting = player.pace > (player.sprinting ? 5.6 : 6.4); // two thresholds, so the gait does not flicker
   const gait = player.air ? 'jump' : player.roll > 0 || (player.sneaking && player.pace < 0.25) ? 'crouch' : player.sprinting ? 'sprint' : player.pace > 0.25 ? 'walk' : 'idle';
   const armPose = player.roll <= 0 && gun.swing > 0 ? 'attack-melee-right' : null;
-  character.pose(gait, { speed: gait === 'walk' ? player.pace / 2.6 : gait === 'sprint' ? player.pace / 5.5 : 1, armPose });
+  character.pose(gait, { speed: gait === 'walk' ? player.pace / 3.4 : gait === 'sprint' ? player.pace / 7 : 1, armPose });
   character.update(dt);
   if (moved > 0.5 && !player.air && !player.sneaking && player.roll <= 0 && (player.stride += moved * dt) > 1.3) { player.stride = 0; sound('step'); }
   combat.sightRange = SIGHT - clock.night * 6; // bots see less after dark
@@ -590,6 +598,7 @@ if (!PLANNING) renderer.setAnimationLoop(now => {
   if (document.hidden || now - last < FRAME - 2) return;
   if (cinema) { cinema.update(Math.min(0.05, (now - last) / 1000)); last = now; return; }
   if (!paused || locator.busy || locator.awarding) idle = 0; else if (++idle > 30) { last = now; return; }
+  if (!paused && now - last < 250) pace(now - last); // a long gap is a hidden tab, not a slow machine
   const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000)); last = now;
   if (!paused) {
     update(dt); clock.update(dt, player); doors.update(dt, combat.bots);

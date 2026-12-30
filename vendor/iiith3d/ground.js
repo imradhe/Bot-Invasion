@@ -5,7 +5,7 @@ import { groundTiles, H as TH } from './terrain.js';
 import { groundMaps, surfaceMaterials, leafCard, U } from './textures.js';
 export async function buildGround(scene, w, mats, q) {
   const im = await new Promise((s, j) => { const i = new Image(); i.onload = () => s(i); i.onerror = j; i.src = 'data/ground.webp?v=' + __DATA_V__; });
-  const mk = new THREE.Texture(im); mk.colorSpace = THREE.NoColorSpace; mk.anisotropy = 4; mk.needsUpdate = true; const G = groundMaps(), M = w.mask;
+  const half = document.createElement('canvas'); half.width = half.height = 2048; half.getContext('2d').drawImage(im, 0, 0, 2048, 2048); const mk = new THREE.Texture(half); mk.colorSpace = THREE.NoColorSpace; mk.anisotropy = 4; mk.needsUpdate = true; const G = groundMaps(), M = w.mask;
   const mat = new THREE.MeshStandardMaterial({ map: G.grass, normalMap: G.soilN, roughness: .97 }); mat.onBeforeCompile = s => { Object.assign(s.uniforms, { tS: { value: G.soil }, tL: { value: G.litter }, tM: { value: mk } });
     s.fragmentShader = 'uniform sampler2D tS,tL,tM;\n' + s.fragmentShader.replace('#include <map_fragment>', `
       vec2 wp=vMapUv; vec3 k=texture2D(tM,vec2((wp.x-(${M.x0.toFixed(1)}))/${M.size}.,1.-(${M.y1.toFixed(1)}-wp.y)/${M.size}.)).rgb;

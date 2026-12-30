@@ -1,5 +1,7 @@
 // GENERATED from github.com/jupist/iiith3d src/main.js: builds the reference campus exactly as it does, without its walking UI.
 import { clearRooms, placeDoors } from './rooms.js';
+import { slim } from './slim.js';
+import { settings } from './settings.js';
 import * as THREE from 'three';
 import { makeMaterials, U, setAniso } from '../vendor/iiith3d/textures.js';
 import { SkySystem } from '../vendor/iiith3d/sky.js'; import { buildGround } from '../vendor/iiith3d/ground.js'; import { Forest } from '../vendor/iiith3d/trees.js';
@@ -16,7 +18,7 @@ const Q = {
 export async function buildCampus(R, scene, cam, progress = () => {}) {
   setAniso(Math.min(8, R.capabilities.getMaxAnisotropy()));
   const gi = R.getContext().getExtension('WEBGL_debug_renderer_info'), gpu = gi ? R.getContext().getParameter(gi.UNMASKED_RENDERER_WEBGL) : '';
-  const qn = Q[new URLSearchParams(location.search).get('q')] ? new URLSearchParams(location.search).get('q') : 'medium' /* 'high' runs laptops hot: add ?q=high to ask for it */, q = Q[qn];
+  const qn = Q[new URLSearchParams(location.search).get('q')] ? new URLSearchParams(location.search).get('q') : settings.quality === 'low' ? 'low' : 'medium' /* 'high' runs laptops hot: add ?q=high to ask for it */, q = Q[qn];
   const breathe = (n, p, t) => { progress(p, t); return new Promise(r => setTimeout(r, 0)); };
   const get = n => fetch(`data/${n}.json`).then(r => { if (!r.ok) throw Error(`data/${n}.json returned ${r.status}`); return r.json(); });
   const [w, fl] = await Promise.all([get('world'), get('floors'), loadTerrain()]); clearRooms(fl); placeDoors(fl, w.xf, window.MAP.places); w.solid = [...(w.solid || []), ...hardAreas()];
@@ -37,6 +39,7 @@ export async function buildCampus(R, scene, cam, progress = () => {}) {
   buildLandmarks({ scene, w, mats, world, plan, extra }); places.rooms.push(...extra.rooms); jagrutiBase({ scene, mats, world }); await breathe('landmarks', .88, 'Parking the bikes'); extra.himMats = plan.find(p => p.id === 'himalaya').im; w.cars = []; w.bikes = []; buildProps({ scene, w, mats, world, extra, q }); await breathe('props', .92, 'Letting everyone in'); const people = { update() {} }; await breathe('people', .94, 'Shaping the ground'); liftScene(scene); const L = bake(scene, plan, palIn); await breathe('terrain', .96, 'Planting 17,000 trees');
   avenue(w, world); const forest = new Forest(scene, w.trees, R, q); navjeevan(scene, forest, world); jagruti(scene, forest, world); sky.shadows = new Shadows(R, sky, scene, forest); await breathe('trees', .98, 'Opening the gate');
 
+  slim(scene, L, qn === 'high' ? 2048 : qn === 'low' ? 512 : 1024);
   const post = new Post(R, scene, cam, q);
   const solids = w.b.filter(b => !['palash', 'quarters', 'shed', 'construction'].includes(b.k)), solidAt = (x, n) => solids.some(b => inPoly(x, n, b.rings[0])) || w.water.some(r => inPoly(x, n, r));
   const named = [...plan.flatMap(b => fl[b.id].floors[0].shape.map(q => ({ n: TT[b.id], r: q[0].map(p => wp(b.id, ...p)) }))), { n: 'Basketball court', r: w.pitch.find(p => p.n === 'BB Ground').r }, { n: 'Tennis courts', r: [[-322, 25], [-284, 25], [-284, 63], [-322, 63]] }, { n: 'Amphitheatre', r: Array.from({ length: 20 }, (_, i) => [-112.6 + 28 * Math.cos(i * .31416), 280 + 18 * Math.sin(i * .31416)]) }, { n: 'Jagruti', r: Array.from({ length: 16 }, (_, i) => [JAG[0] + 7 * Math.cos(i * .3927), JAG[1] + 7 * Math.sin(i * .3927)]) }, { n: 'Navjeevan', r: Array.from({ length: 16 }, (_, i) => [NAVJ[0] + 9.5 * Math.cos(i * .3927), NAVJ[1] + 9.5 * Math.sin(i * .3927)]) }, ...w.b.filter(b => b.name).map(b => ({ n: b.name.replace(/ \((Old|New).*?\)/, '').replace('Bolledupati Sitaram and Brothers (BSB) Canteen', 'BSB Canteen').replace("Badugu David's", "David's"), r: b.rings[0] }))];
