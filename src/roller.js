@@ -39,6 +39,7 @@ export function createRoller({ list, use, closed }) {
         const el = document.createElement('button'), icon = document.createElement(MARKS[item.kind] ? 'span' : 'img');
         if (MARKS[item.kind]) icon.textContent = MARKS[item.kind];
         else { icon.src = item.kind === 'brochure' ? 'assets/blue-locus/brochure.svg' : picture(item.kind); icon.alt = item.name; }
+        if (item.kind === 'brochure') icon.className = 'flat'; // a sheet of paper has corners: keep them in the circle
         el.append(icon); el.onclick = () => i === at ? act() : turn(i);
         return el;
       }));

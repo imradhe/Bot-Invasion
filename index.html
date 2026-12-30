@@ -122,7 +122,10 @@
   #roller .wheel{position:relative;width:100%;height:190px}
   #roller .wheel button{position:absolute;left:calc(50% - 65px);top:30px;width:130px;height:130px;padding:8px;display:grid;place-items:center;background:#ffffff14;border:2px solid #ffffff22;border-radius:50%;color:#fff;font-size:56px;transition:transform .25s,opacity .25s}
   #roller .wheel button.on{border-color:#ffd23f;background:#ffffff26}
-  #roller .wheel img{max-width:100%;max-height:100%}
+  /* every picture, tall or wide, is fitted inside its circle */
+  #roller .wheel button{grid-template:minmax(0,1fr)/minmax(0,1fr);box-sizing:border-box}
+  #roller .wheel img{width:100%;height:100%;min-width:0;min-height:0;object-fit:contain}
+  #roller .wheel img.flat{padding:10px;box-sizing:border-box}
   #roller h2{margin:14px 0 10px;color:#ffd23f}
   #roller dl{display:grid;grid-template-columns:auto auto;gap:4px 14px;margin:0 16px 18px;text-align:left;font-size:15px}
   #roller dt{opacity:.6}
