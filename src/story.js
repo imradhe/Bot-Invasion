@@ -13,12 +13,12 @@ const SAVE = 'rescue.story.v1';
 // `blip` steps show on the radar from the start: the rest you have to find, until the locator marks them.
 const STEPS = [
   { mission: 1, item: 2, act: 'Pick up the cricket bat',
-    card: ['Cricket bat', 'Left click to swing.', 'bat'] },
+    card: ['Congrats! You collected your first cricket bat.', 'Someone left it on the road.\nLeft click to swing it at bots. Press Q to dodge.', 'bat'] },
   { mission: 1, item: 3, reach: 9, blip: true },
   { mission: 1, item: 3, act: 'Read the register', blip: true,
     card: ['BLUE LOCUS ROBOTICS', 'Second floor, right here in CIE.'] },
   { mission: 1, item: 4, act: 'Take the locator', blip: true,
-    card: ['The Locator', 'Press L. CCTV room: B2-101.', 'locator'] },
+    card: ['Congrats! You got the Locator.', 'Built by Blue Locus Robotics.\nPress L to see every bot and key place. Next, the CCTV room: B2-101.', 'locator'] },
   // you have run all day on nothing: finished by eating, wherever you do it
   { mission: 2, item: 70, eat: true },
   { mission: 3, item: 5, reach: 4,
@@ -154,10 +154,10 @@ export function createStory({ scene, player, M, TH, message, showCards, hunted }
   // ---------- what bots leave behind: student ID cards and parts ----------
   // how many of each a bot drops, and the few words said the first time you get one (the model is in items.js)
   const LOOT = {
-    card: { yellow: 1, blue: 2, red: 3, first: ['Student ID card', 'Pays for food.'] },
-    scrap: { yellow: 1, blue: 1, red: 3, first: ['Scrap', 'Builds weapons.'] },
-    battery: { yellow: 0.5, blue: 1, red: 2, first: ['Battery', 'Powers weapons.'] },
-    circuit: { yellow: 0, blue: 0.5, red: 2, first: ['Circuit', 'For the strongest weapons.'] },
+    card: { yellow: 1, blue: 2, red: 3, first: ['Congrats! You collected your first student ID card.', 'Bots carry them, taken from captured students. Break more bots to find more.\nUse them to get food at the automatic canteens and mess.'] },
+    scrap: { yellow: 1, blue: 1, red: 3, first: ['Congrats! You collected your first scrap.', 'Every broken bot leaves some behind.\nUse it to build weapons in the 3D printing lab.'] },
+    battery: { yellow: 0.5, blue: 1, red: 2, first: ['Congrats! You collected your first battery.', 'The power cell of a bot. Blue and red bots drop the most.\nUse it to power the weapons you build.'] },
+    circuit: { yellow: 0, blue: 0.5, red: 2, first: ['Congrats! You collected your first circuit.', 'Only blue and red bots carry these.\nUse it for the strongest weapons, like the wall breaker.'] },
   };
   const loot = [];
   function drop(bot) {

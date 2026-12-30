@@ -100,7 +100,7 @@ function openCCTV() {
 function show(title, text, button, bare, award) {
   cctv.close(false); locator.stop();
   $('menu').classList.toggle('award', !!award); document.body.classList.toggle('watching', !!award);
-  if (award) { locator.award(award); $('menu').dataset.tag = award === 'locator' ? '★ ACHIEVEMENT UNLOCKED' : '★ CONGRATS'; }
+  if (award) { locator.award(award); $('menu').dataset.tag = award === 'locator' ? '★ ACHIEVEMENT UNLOCKED' : '★ FIRST FIND'; }
   panel.offer(!bare);
   paused = true; firing = aiming = false; Object.keys(keys).forEach(k => keys[k] = false);
   document.exitPointerLock?.();
