@@ -22,7 +22,7 @@ function screen(width, height, px, draw) {
 // how high each floor is above the first, where the roof is, and the stair well, all in the building's own metres
 export const FLOORS = [0, 7.45, 12.45, 17.45], ROOF = 22.2, STAIR = { x0: -8.7, x1: -5.9, z0: -11.4, z1: -4 };
 // the armoury is the third floor; its gun line stands inside a laser cage, and the shaft takes what it makes downstairs
-export const ARMOURY = FLOORS[2], CAGE = { x0: -3, x1: 8, z0: -6.5, z1: 8 }, SHAFT = { x: 6.6, z: 3.27 };
+export const ARMOURY = FLOORS[2], CAGE = { x0: -3, x1: 8, z0: -6.5, z1: 8 }, SHAFT = { x: 6.6, z: 3.27, half: 0.55 };
 
 export function createPlant(group, w, d) {
   const bins = new Map();
@@ -78,7 +78,8 @@ export function createPlant(group, w, d) {
   // the floors above, each a slab with the stair well left open, then the roof
   const slab = (x0, x1, z0, z1, y) => { const m = move(new THREE.BoxGeometry(x1 - x0, 0.25, z1 - z0), HULL, (x0 + x1) / 2, y - 0.125, (z0 + z1) / 2); m.castShadow = false; m.receiveShadow = true; };
   for (const y of FLOORS.slice(1)) {
-    slab(-X, STAIR.x0, -Z, Z, y); slab(STAIR.x1, X, -Z, Z, y); slab(STAIR.x0, STAIR.x1, -Z, STAIR.z0, y); slab(STAIR.x0, STAIR.x1, STAIR.z1, Z, y);
+    slab(-X, STAIR.x0, -Z, Z, y);
+    const h = SHAFT.half; slab(STAIR.x1, SHAFT.x - h, -Z, Z, y); slab(SHAFT.x + h, X, -Z, Z, y); slab(SHAFT.x - h, SHAFT.x + h, -Z, SHAFT.z - h, y); slab(SHAFT.x - h, SHAFT.x + h, SHAFT.z + h, Z, y); slab(STAIR.x0, STAIR.x1, -Z, STAIR.z0, y); slab(STAIR.x0, STAIR.x1, STAIR.z1, Z, y);
     for (let z = -Z + 2; z < Z; z += 4) box(w - 4.6, 0.012, 0.06, BLUE, 1.6, y + 0.008, z);
   }
   slab(-X, X, -Z, Z, ROOF + 0.25);
@@ -289,10 +290,11 @@ export function createPlant(group, w, d) {
     label('ARMOUR SHELLS', 'BODY PRINTING · SENT TO LINE STAGE 2', 0.3, y + 3.3, 9.5, 0);
   }
   // the shaft from the armoury to the line
-  put(new THREE.CylinderGeometry(0.45, 0.45, ARMOURY + 0.4, 20, 1, true), GLASS, SHAFT.x, (ARMOURY + 1.6) / 2 + 0.6, SHAFT.z);
-  for (let y = 2; y < ARMOURY + 2; y += 1.6) ring(0.47, 0.03, CYAN, SHAFT.x, y, SHAFT.z);
+  put(new THREE.CylinderGeometry(SHAFT.half, SHAFT.half, ARMOURY + 0.4, 24, 1, true), GLASS, SHAFT.x, (ARMOURY + 1.6) / 2 + 0.6, SHAFT.z);
+  for (let y = 2; y < ARMOURY + 2; y += 1.6) ring(SHAFT.half + 0.02, 0.03, CYAN, SHAFT.x, y, SHAFT.z);
   cyl(0.55, 0.55, 0.4, PANEL, SHAFT.x, ARMOURY + 2.3, SHAFT.z);
-  solid(SHAFT.x, SHAFT.z, 0.45, 0.45); block(0, SHAFT.x, SHAFT.z, 0.45, 0.45);
+  for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) box(0.07, ARMOURY + 2.3, 0.07, PALE, SHAFT.x + a * 0.42, (ARMOURY + 2.3) / 2, SHAFT.z + b * 0.42); // the lift's guides
+  solid(SHAFT.x, SHAFT.z, SHAFT.half, SHAFT.half); block(0, SHAFT.x, SHAFT.z, SHAFT.half, SHAFT.half); block(1, SHAFT.x, SHAFT.z, SHAFT.half, SHAFT.half);
   { // third floor: the armoury, where the guns are made
     const y = ARMOURY, START = -5, END = 6.6, TURN = 3;
     box(0.9, 0.9, END - START, BLACK, TURN, y + 0.45, (START + END) / 2);
@@ -352,7 +354,9 @@ export function createPlant(group, w, d) {
     let mesh = spare[name].pop();
     if (!mesh) {
       mesh = new THREE.Group(); const thing = item(stand, 0, 0, 0); mesh.add(thing);
-      const hoop = move(new THREE.TorusGeometry(0.42, 0.03, 6, 28), CYAN, 0, 0, 0, mesh); hoop.rotation.x = Math.PI / 2;
+      move(new THREE.CylinderGeometry(0.46, 0.46, 0.08, 24), STEEL, 0, -0.42, 0, mesh);
+      const hoop = move(new THREE.TorusGeometry(0.48, 0.035, 6, 32), AMBER, 0, -0.42, 0, mesh); hoop.rotation.x = Math.PI / 2;
+      move(new THREE.CylinderGeometry(0.4, 0.46, 0.9, 24, 1, true), glass('#ffb347', 0.22), 0, 0.05, 0, mesh);
       group.add(mesh);
     }
     mesh.visible = true; mesh.position.copy(from);

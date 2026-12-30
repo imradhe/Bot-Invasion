@@ -16,6 +16,7 @@ export function createFactory({ scene, campus, TH }) {
   // what is in the warehouse: each bot off the line adds one, and each replacement takes one out
   const store = createWarehouse({ scene, campus, TH });
   const stock = Object.fromEntries(Object.entries(MODELS).map(([k, m]) => [k, m.start]));
+  let visited = false;
   const stored = kind => { if (stock[kind] < MODELS[kind].cap) { stock[kind]++; store.receive(kind); } };
   /** The colour the warehouse is shortest of, counting those on the line; null if it has room for none. */
   const next = building => {
@@ -126,8 +127,10 @@ export function createFactory({ scene, campus, TH }) {
     update(dt, p) {
       const far = Math.hypot(p.x - SITE.x, p.y - SITE.y);
       if (far < 180) plant.update(dt);
-      line.update(dt); // watched or not: the warehouse is filled by what comes off it
-      plant.make(dt); // and the stands upstairs are filled again
+      // The works waits until you first come by, so that you find it busy; from then on, or once a convoy has drawn
+      // the stock down, it runs whether or not you are watching
+      visited ||= far < 45 || Object.entries(MODELS).some(([k, m]) => stock[k] < m.start);
+      if (visited) { line.update(dt); plant.make(dt); }
       store.update(dt, stock);
       // the armoury's lasers: to touch them, or be among them, is the end of you
       const x = p.x - SITE.x, z = SITE.y - p.y;

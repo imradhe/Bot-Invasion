@@ -171,8 +171,9 @@ export function createAssembly(group, stored, next, send) {
     if (moving && !was) // as the belt starts, send down what the next stations will need
       for (const b of bots) {
         if (b.state !== 'line') continue;
-        const n = Math.round((b.s - FIRST) / GAP) + 1, part = n === 1 ? 'shell' : n === 2 && b.kind === 'blue' ? 'gun' : null;
-        if (part) { const at = along(stations[n].s); send(part, at.x, at.z, MOVE + WORK / 2); }
+        // two stations ahead, so that you can watch it come all the way down
+        const next = Math.round((b.s - FIRST) / GAP) + 1, part = next === 0 ? 'shell' : next === 1 && b.kind === 'blue' ? 'gun' : null, n = next + 1;
+        if (part) { const at = along(stations[n].s); send(part, at.x, at.z, 2 * MOVE + 1.5 * WORK); }
       }
     if (!moving && was) { // it stops: everything square under its station, and the arm takes the one at the end
       for (const b of bots) if (b.state === 'line') b.s = FIRST + GAP * Math.round((b.s - FIRST) / GAP);
