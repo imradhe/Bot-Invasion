@@ -152,7 +152,27 @@ function chit() {
   return g;
 }
 
-const BUILD = { card, scrap, battery, circuit, bat, chit };
+/** A reel of printer filament. */
+function spool() {
+  const g = new THREE.Group(), side = mat('#2b303b'), filament = mat('#ff6a2a', { roughness: 0.6 });
+  part(g, new THREE.CylinderGeometry(0.1, 0.1, 0.08, 28).rotateX(Math.PI / 2), filament);
+  for (const z of [-0.047, 0.047]) {
+    part(g, new THREE.CylinderGeometry(0.14, 0.14, 0.014, 32).rotateX(Math.PI / 2), side, 0, 0, z);
+    part(g, new THREE.TorusGeometry(0.038, 0.009, 8, 24), metal('#c9d2de'), 0, 0, z * 1.2);
+    for (let i = 0; i < 5; i++) { const a = i * Math.PI * 0.4; part(g, new THREE.CylinderGeometry(0.02, 0.02, 0.006, 14).rotateX(Math.PI / 2), filament, 0.085 * Math.cos(a), 0.085 * Math.sin(a), z * 1.12); }
+  }
+  return g;
+}
+/** A coil of bare copper wire, tied in two places. */
+function wire() {
+  const g = new THREE.Group(), copper = metal('#d4813c', 0.3);
+  for (let i = 0; i < 6; i++) part(g, new THREE.TorusGeometry(0.11 - (i % 3) * 0.006, 0.008, 8, 40), copper, (i % 2) * 0.004, 0, (i - 2.5) * 0.012);
+  for (const s of [-1, 1]) part(g, new THREE.BoxGeometry(0.03, 0.036, 0.092), mat('#1f1f1f'), s * 0.11, 0, 0);
+  part(g, new THREE.CylinderGeometry(0.008, 0.008, 0.09, 8), copper, 0.06, 0.12, 0.02).rotation.z = -0.9;
+  return g;
+}
+
+const BUILD = { card, scrap, battery, circuit, bat, chit, spool, wire };
 const made = {};
 /** A fresh copy of an item; geometry and materials are shared between copies. */
 export function itemModel(kind) { return (made[kind] ||= BUILD[kind]()).clone(true); }

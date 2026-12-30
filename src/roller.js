@@ -8,6 +8,7 @@ const MARKS = { coupon: '🎟️', phone: '📱' }; // the things with no model 
 export function createRoller({ list, use, closed }) {
   const panel = document.getElementById('roller'), wheel = panel.querySelector('.wheel');
   const name = panel.querySelector('h2'), find = panel.querySelector('.find'), how = panel.querySelector('.how'), button = panel.querySelector('.use');
+  const table = panel.querySelector('table');
   let items = [], at = 0, open = false;
   function turn(to) {
     at = (to + items.length) % items.length;
@@ -25,11 +26,20 @@ export function createRoller({ list, use, closed }) {
     name.textContent = item.name + (item.count ? ` × ${item.count}` : '') + (item.note ? ` · ${item.note}` : '');
     find.textContent = item.find; how.textContent = keyText(item.use);
     button.hidden = !item.usable;
+    // a list to read, for the things that have one: its first row is the headings
+    table.hidden = !item.table;
+    table.replaceChildren(...(item.table || []).map((row, i) => {
+      const tr = document.createElement('tr');
+      tr.append(...row.map(text => Object.assign(document.createElement(i ? 'td' : 'th'), { textContent: text })));
+      return tr;
+    }));
   }
   function close() { if (!open) return; open = false; panel.hidden = true; closed(); }
   function act() { const item = items[at]; if (!item.usable) return; close(); use(item.kind); }
   button.onclick = act;
   panel.querySelector('.leave').onclick = close;
+  // a long list scrolls by itself, without turning the wheel of items
+  table.addEventListener('wheel', e => e.stopPropagation(), { passive: true });
   panel.addEventListener('wheel', e => turn(at + Math.sign(e.deltaY || e.deltaX)), { passive: true });
   return {
     get open() { return open; },

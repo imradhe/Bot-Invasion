@@ -101,6 +101,7 @@ const START = { x: 0, y: 0 };
 let jumping = false; // the map is up to pick a place to land
 const cheats = createCheats((code, about, on) => {
   if (code === 'JUMP') {
+    $('menu').hidden = true; // typed on the pause screen: straight to the map
     paused = jumping = locating = true; firing = aiming = false; Object.keys(keys).forEach(k => keys[k] = false);
     document.exitPointerLock?.(); showMap();
     $('locator').firstElementChild.textContent = 'JUMP · click where you want to land · scroll to zoom, drag to move · Esc to cancel';
@@ -108,11 +109,12 @@ const cheats = createCheats((code, about, on) => {
   }
   if (code === 'HEALTH' && on) player.hp = 100;
   // a word starting with M has just switched the sound: put it back as it was
-  if (CODES[code][0][0] === 'M') { settings.effects = !settings.effects; setLevel(); panel.show(); }
+  if (CODES[code][0][0] === 'M' && $('menu').hidden) { settings.effects = !settings.effects; setLevel(); panel.show(); }
   if (code === 'OPEN') {
     unlock(CHEAT_OPENS, on); forget();
     if (!on && outside(player.x, player.y, RADIUS)) land(player.x, player.y, true); // shut in: put out on the doorstep
   }
+  if (code === 'WEAPONS') arm(true);
   if (code === 'ARMOUR') { combat.armour = on; character.armour(on); }
   if (code === 'FREEZE') {
     combat.frozen = on;
@@ -228,10 +230,24 @@ function select(el) {
   el.classList.add('sel'); el.scrollIntoView?.({ block: 'nearest' });
   if (el.tagName === 'INPUT') el.focus(); else document.activeElement?.blur?.(); // sliders take left and right themselves
 }
+/**
+ * Close the pause screen from the keyboard. A browser will not give the mouse back for Esc (and takes it straight off
+ * again if it does), so after Esc you play on and a click takes it.
+ */
+let escaped = false;
+function resumeBy(key) {
+  escaped = key === 'Escape'; $('go').click(); escaped = false;
+  if (!paused && key === 'Escape' && everLocked && !locked()) message('Click to look around again');
+}
 function menuKey(e) {
   const code = canon(e.code);
+  // cheat codes can be typed on the pause screen too
+  if (heading === 'Paused' && !e.repeat && player.hp > 0 && cheats.type(e.code)) { idle = 0; return; }
   if (e.code === 'Escape' || e.code === 'KeyP') {
-    if (!$('back').hidden) { menuPage(null); select($('go')); } else if (heading === 'Paused' || $('menu').classList.contains('bare')) $('go').click();
+    // the Esc that let the mouse go has only just opened this: it must not shut it again
+    if (e.repeat || e.code === 'Escape' && performance.now() - opened < 300) return;
+    if (!$('back').hidden) { menuPage(null); select($('go')); }
+    else if (heading === 'Paused' || $('menu').classList.contains('bare')) { e.preventDefault(); resumeBy(e.code); }
     return;
   }
   // on a slider or the graphics choice, left and right change the value
@@ -442,7 +458,7 @@ addEventListener('keydown', e => {
   }
   if (canteen.open && e.code === 'Escape') return canteen.close();
   if (cctv.open) return cctv.key(e.code); // the cameras keep their own keys
-  if (e.code === 'KeyP' || e.code === 'Escape') return !paused ? show('Paused', '', 'Resume') : $('go').click();
+  if (e.code === 'KeyP' || e.code === 'Escape') return e.repeat ? undefined : !paused ? show('Paused', '', 'Resume') : resumeBy(e.code);
   if (canteen.open) return canteen.key(code);
   if (paused || player.hp <= 0) return;
   lock(); // should the mouse have got loose, any key takes it back
@@ -456,7 +472,7 @@ addEventListener('keydown', e => {
   if (code === 'KeyI' && !e.repeat) return openRoller();
   if (code === 'KeyF' && !e.repeat) {
     if (cctv.near()) return openCCTV();
-    if (story.prompt()) { story.interact(); if (paused) return; } else doors.use(player);
+    if (story.prompt() || story.atBin) { story.interact(); if (paused) return; } else doors.use(player);
   }
   if (code === 'KeyC' && !cheats.on.fly) { player.sneaking = !player.sneaking; message(player.sneaking ? 'Sneaking' : 'Standing'); }
   if (code === 'KeyV') view.distance = view.distance < 7 ? 8 : view.distance < 10 ? 12 : 5;
@@ -492,7 +508,7 @@ const canvas = renderer.domElement;
 const locked = () => document.pointerLockElement === canvas;
 let everLocked = false, noLock = false; // where capture is refused outright, dragging looks around instead
 const refused = () => { if (!everLocked) noLock = true; };
-function lock() { if (!noLock && !locked()) canvas.requestPointerLock?.()?.catch?.(refused); }
+function lock() { if (!noLock && !escaped && !locked()) canvas.requestPointerLock?.()?.catch?.(refused); }
 document.addEventListener('pointerlockerror', refused);
 document.addEventListener('pointerlockchange', () => {
   if (locked()) everLocked = true;
@@ -646,7 +662,7 @@ function arm(fresh) {
   had = have.join();
   combat.gun.armed = wielded !== 'hands'; combat.gun.kind = combat.gun.armed ? wielded : 'bat';
   character.hold(combat.gun.armed ? wielded : null);
-  $('weapon-icon').innerHTML = ICONS[wielded]; $('weapon-name').textContent = ARSENAL[wielded]?.label || 'Hands';
+  $('weapon-icon').innerHTML = ICONS[wielded];
 }
 addEventListener('wheel', e => {
   if (locating || paused || roller.open || canteen.open || cctv.open || owned().length < 2) return;
@@ -834,7 +850,7 @@ const cctv = createCCTV({ scene, M, renderer, campus, TH, player, you: character
     for (const b of combat.bots) if (b.state !== 'dead') { g.fillStyle = b.K.tint; g.beginPath(); g.arc(ox + (b.x - edge.x0) * k, oy + (edge.y1 - b.y) * k, b.kind === 'red' ? 5 : 3.5, 0, 7); g.fill(); }
     g.fillStyle = '#53e0ff'; g.font = '700 22px system-ui'; g.fillText('CAMPUS · LIVE', 14, 28);
   } });
-const story = createStory({ scene, player, M, TH, message, showCards, bench, chits: hideChits(campus),
+const story = createStory({ scene, player, M, TH, message, showCards, bench, chits: hideChits(campus), bins: campus.bins,
   hunted: () => combat.bots.some(b => ['alert', 'chase', 'windup'].includes(b.state)) });
 combat.onDeath = story.drop;
 combat.cleared = story.cleared;

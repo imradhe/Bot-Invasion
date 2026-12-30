@@ -48,7 +48,7 @@ const OPENS = 14, DEADLINE = 18; // you land at 2 PM, lunch is on until half pas
 const LANDED_HP = 85; // what going through a window leaves you with
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 
-export function createStory({ scene, player, M, TH, message, showCards, hunted, bench, chits = [] }) {
+export function createStory({ scene, player, M, TH, message, showCards, hunted, bench, chits = [], bins = [] }) {
   const items = new Map((M.places.items || []).map(o => {
     const h = o.h || 0;
     let [x, y] = o.at;
@@ -60,9 +60,9 @@ export function createStory({ scene, player, M, TH, message, showCards, hunted, 
   const mess = (M.places.canteens || []).find(c => c.n === 'Bakul Mess');
   if (mess) items.set('mess', { x: mess.x, y: mess.y, h: mess.h || 0 });
   const start = items.get(START_ITEM) || { ...M.places.start, h: 0 };
-  const fresh = () => ({ step: 0, x: start.x, y: start.y, h: 0, cards: 0, money: 0, parts: {}, sold: [], seen: [], unread: [], hinted: [], time: OPENS, hp: LANDED_HP, dead: [], coupon: false, stats: { yellow: 0, blue: 0, red: 0, meals: 0, walked: 0 }, knocks: 0, chits: [], endless: false });
+  const fresh = () => ({ step: 0, x: start.x, y: start.y, h: 0, cards: 0, money: 0, parts: {}, sold: [], seen: [], unread: [], hinted: [], time: OPENS, hp: LANDED_HP, dead: [], coupon: false, stats: { yellow: 0, blue: 0, red: 0, meals: 0, walked: 0 }, knocks: 0, chits: [], searched: [], endless: false });
   // a checkpoint is everything you had at that moment, and being knocked out (or reloading) takes you back to it
-  const KEPT = ['x', 'y', 'h', 'hp', 'time', 'cards', 'money', 'parts', 'sold', 'coupon', 'stats'];
+  const KEPT = ['x', 'y', 'h', 'hp', 'time', 'cards', 'money', 'parts', 'sold', 'coupon', 'stats', 'searched'];
   const snapshot = from => JSON.parse(JSON.stringify(Object.fromEntries(KEPT.map(k => [k, from[k]]))));
   let state = fresh(), saved = false;
   function rewind() {
@@ -188,6 +188,9 @@ export function createStory({ scene, player, M, TH, message, showCards, hunted, 
     card: { yellow: 1, blue: 2, red: 3, first: ['Congrats! You collected your first student ID card.', 'Bots carry them, taken from captured students. Break more bots to find more.\nUse them to get food at the automatic canteens and mess.'] },
     scrap: { yellow: 1, blue: 1, red: 3, first: ['Congrats! You collected your first scrap.', 'Every broken bot leaves some behind.\nUse it to build weapons in the 3D printing lab.'] },
     battery: { yellow: 0.5, blue: 1, red: 2, first: ['Congrats! You collected your first battery.', 'The power cell of a bot. Blue and red bots drop the most.\nUse it to power the weapons you build.'] },
+    // never dropped by bots: these turn up in dustbins
+    spool: { yellow: 0, blue: 0, red: 0, first: ['Rare find! A filament spool.', 'For the 3D printing lab: nothing can be printed without it.'] },
+    wire: { yellow: 0, blue: 0, red: 0, first: ['Rare find! A coil of copper wire.', 'You will need it to build an antenna.'] },
     circuit: { yellow: 0, blue: 0.5, red: 2, first: ['Congrats! You collected your first circuit.', 'Only blue and red bots carry these.\nUse it for the strongest weapons, like the wall breaker.'] },
   };
   const loot = [];
@@ -213,9 +216,28 @@ export function createStory({ scene, player, M, TH, message, showCards, hunted, 
       scene.remove(c.m); loot.splice(i, 1);
       if (c.kind === 'card') { state.cards++; state.money += c.value; message(`Student ID card: ₹${c.value}`); }
       else { state.parts[c.kind] = (state.parts[c.kind] || 0) + 1; message(`${c.kind[0].toUpperCase()}${c.kind.slice(1)} +1`); }
-      if (!state.seen.includes(c.kind)) { state.seen.push(c.kind); state.unread.push(c.kind); }
-      save(); refresh(); sound('step');
+      firstFind(c.kind); save(); refresh(); sound('step');
     }
+  }
+  function firstFind(kind) { if (!state.seen.includes(kind)) { state.seen.push(kind); state.unread.push(kind); } }
+
+  // ---------- dustbins: each can be gone through once, and now and then something good is in it ----------
+  // [what, how often out of 100, what you are told]; the rest of the time it is only rubbish
+  const FINDS = [['scrap', 18, 'Scrap'], ['card', 10, 'Student ID card'], ['battery', 8, 'Battery'], ['spool', 6, 'Rare: filament spool'], ['wire', 5, 'Rare: copper wire'], ['circuit', 3, 'Rare: circuit']];
+  const binHere = () => bins.findIndex(b => distance(player, b) < 1.8 && player.h < 1.5);
+  function search(i) {
+    if (state.searched.includes(i)) return message('You have already been through this one');
+    state.searched.push(i);
+    let roll = Math.random() * 100;
+    const found = FINDS.find(([, odds]) => (roll -= odds) < 0);
+    if (!found) message('Nothing but wrappers');
+    else {
+      const [kind, , said] = found;
+      if (kind === 'card') { const value = 20 + 5 * Math.floor(Math.random() * 9); state.cards++; state.money += value; message(`${said}: ₹${value}`); }
+      else { state.parts[kind] = (state.parts[kind] || 0) + 1; message(`${said} +1`); }
+      firstFind(kind);
+    }
+    save(); refresh(); sound(found ? 'pickup' : 'step');
   }
   // the first of each is worth a word, but not in the middle of a fight: it waits until no bot is after you
   let calm = 0;
@@ -257,10 +279,12 @@ export function createStory({ scene, player, M, TH, message, showCards, hunted, 
         state.step > BAT_STEP && { kind: 'bat', name: 'Cricket bat', find: 'Lying about outdoors.', use: 'Left click to swing at bots.' },
         state.step > LOCATOR_STEP && { kind: 'locator', name: 'Locator', find: 'At Blue Locus Robotics, in CIE.', use: 'Press L to see bots and key places.', usable: true },
         state.cards && { kind: 'card', name: 'Student ID cards', count: state.cards, note: `₹${state.money} to spend`, find: 'Break bots. They drop them.', use: 'Pay for food at a kiosk: press E.', usable: true },
+        part('spool', 'Filament spool', 'Rare. Search dustbins.', 'For printing in the 3D printing lab. Not open yet.'),
+        part('wire', 'Copper wire', 'Rare. Search dustbins.', 'For building an antenna. Not open yet.'),
         part('scrap', 'Scrap', 'Break any bot.', 'For building weapons in the 3D printing lab. Not open yet.'),
         part('battery', 'Battery', 'Break bots. Blue and red ones drop the most.', 'Powers the weapons you build. Not open yet.'),
         part('circuit', 'Circuit', 'Break blue and red bots.', 'For the strongest weapons. Not open yet.'),
-        state.chits.length && { kind: 'chit', name: 'Cheat chits', count: state.chits.length, find: 'Left about in unlikely places.', use: `Type while playing. ${state.chits.filter(id => CODES[id]).map(id => `${CODES[id][0]}: ${CODES[id][2].split('.')[0].toLowerCase()}`).join(' · ')}` },
+        state.chits.length && { kind: 'chit', name: 'Cheat chits', count: state.chits.length, find: 'Left about in unlikely places.', use: 'Type a code while playing or on the pause screen.', table: [['Code', 'What it does'], ...state.chits.filter(id => CODES[id]).map(id => [CODES[id][0], CODES[id][2].split('.')[0]])] },
         { kind: 'brochure', name: 'Blue Locus brochure', find: 'Handed out by the startup in CIE.', use: 'It tells you who to look for: Blue Locus Robotics.' },
         { kind: 'phone', name: 'Phone', find: 'Yours.', use: 'No network. It holds Karthik’s voice message.' },
       ].filter(Boolean);
@@ -315,6 +339,7 @@ export function createStory({ scene, player, M, TH, message, showCards, hunted, 
     /** Whether you have found out yet that bots carry ID cards: nothing says so before. */
     get knowsCards() { return state.seen.includes('card'); },
     /** F pressed: use whatever is in reach. */
+    get atBin() { return binHere() >= 0; },
     interact() {
       const c = chitHere();
       if (c) {
@@ -325,13 +350,13 @@ export function createStory({ scene, player, M, TH, message, showCards, hunted, 
       if (state.step < BAT_STEP && near(items.get(BAT), 2.4)) { state.step = BAT_STEP; return advance(); }
       if (state.step === BAT_STEP && near(items.get(BAT), 2.4)) return advance();
       const at = items.get(REGISTER);
-      if (!(at && near(at, 2.4))) { if (step()?.act && goal() && near(goal(), 2.4)) advance(); return; }
+      if (!(at && near(at, 2.4))) { if (step()?.act && goal() && near(goal(), 2.4)) advance(); else if (binHere() >= 0) search(binHere()); return; }
       // the register can be read at any time; on the mission to read it, it counts once you have closed it
       register.open({ x: at.x, y: TH(at.x, -at.y) + floorAt(at.x, at.y, at.h), z: -at.y }, player);
       document.body.classList.add('watching');
     },
     prompt: () => register.reading ? '' : chitHere() ? 'Press F to read the chit' : state.step <= BAT_STEP && near(items.get(BAT), 2.4) ? 'Press F to pick up the cricket bat' : items.get(REGISTER) && near(items.get(REGISTER), 2.4) ? 'Press F to read the register'
-      : step()?.act && goal() && near(goal(), 2.4) ? `Press F to ${step().act.toLowerCase()}` : '',
+      : step()?.act && goal() && near(goal(), 2.4) ? `Press F to ${step().act.toLowerCase()}` : binHere() >= 0 && !state.searched.includes(binHere()) ? 'Press F to search the dustbin' : '',
     get reading() { return register.reading; },
     get playing() { return register.playing; },
     skipScene: () => register.skip(),
@@ -372,8 +397,8 @@ export function createStory({ scene, player, M, TH, message, showCards, hunted, 
     },
     /** Out of time: the story again from 2 PM, with nothing, as it began. */
     retry() {
-      const { step, x, y, h, hp, time, cards, money, parts, sold, coupon, stats, knocks } = fresh();
-      Object.assign(state, { step, x, y, h, hp, time, cards, money, parts, sold, coupon, stats, knocks, unread: [], seen: [], dead: [] });
+      const { step, x, y, h, hp, time, cards, money, parts, sold, coupon, stats, knocks, searched } = fresh();
+      Object.assign(state, { step, x, y, h, hp, time, cards, money, parts, sold, coupon, stats, knocks, searched, unread: [], seen: [], dead: [] });
       state.kept = snapshot(state);
       state.history = [entry('Landed outside the window')];
       for (const c of loot.splice(0)) scene.remove(c.m);

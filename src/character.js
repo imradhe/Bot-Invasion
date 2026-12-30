@@ -5,14 +5,12 @@ import { botSkins, skinnedBot, gunGeometry } from './botbody.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
 import { itemModel } from './items.js';
+import { blasterModel, breakerModel, empModel } from './weapons.js';
 
 const dir = 'assets/characters/';
 const loader = new GLTFLoader();
-const [hero, robot, blaster, baton] = await Promise.all(
-  ['character-male-a', 'character-robot', 'weapon-shooter', 'weapon-sword'].map(n => loader.loadAsync(`${dir}${n}.glb`)));
-// the scatter gun is the blaster model, bigger and in a hot colour
-const scatter = blaster.scene.clone(true);
-scatter.traverse(o => { if (o.isMesh) { o.material = o.material.clone(); o.material.color.set('#ff9a3c'); } });
+const [hero, robot, baton] = await Promise.all(
+  ['character-male-a', 'character-robot', 'weapon-sword'].map(n => loader.loadAsync(`${dir}${n}.glb`)));
 // a cricket bat, lying the same way in the hand as the baton model does
 const bat = new THREE.Group();
 {
@@ -24,10 +22,6 @@ const bat = new THREE.Group();
   if (axis === 'z') model.rotation.y = -Math.PI / 2;
   bat.add(model);
 }
-const breaker = scatter.clone(true);
-breaker.traverse(o => { if (o.isMesh) { o.material = o.material.clone(); o.material.color.set('#c0392b'); } });
-const grenade = new THREE.Group();
-grenade.add(new THREE.Mesh(new THREE.SphereGeometry(0.06, 14, 10), new THREE.MeshStandardMaterial({ color: '#2b2f45', emissive: '#8f7bff', emissiveIntensity: 0.6 })));
 // ---------- drill: the robots do not use the model's bouncy walk, they march ----------
 /** Steps a second. Every bot shares it, so those near each other come down on the same beat. */
 export const CADENCE = { march: 2.4, charge: 3.6 };
@@ -70,7 +64,7 @@ const TYRE = new THREE.MeshStandardMaterial({ color: '#15171b', roughness: 0.8 }
 const SPOKE = new THREE.MeshBasicMaterial({ color: '#53e0ff' });
 let shell = null; // the bots' body, made once: every skeleton has its joints in the same order
 const rail = new THREE.Group(); rail.add(new THREE.Mesh(gunGeometry(), botSkins('#2f7bff')));
-const WEAPONS = { blaster: blaster.scene, scatter, rail, baton: baton.scene, bat };
+const WEAPONS = { blaster: blasterModel(), breaker: breakerModel(), emp: empModel(), rail, baton: baton.scene, bat };
 
 /** kind: 'hero' | 'robot'. Legs and body follow play(), the weapon arm can follow arm(). */
 export function makeActor(kind, height, tint, silhouette = false) {
@@ -214,11 +208,11 @@ export function makeActor(kind, height, tint, silhouette = false) {
     },
     hold(weapon) {
       if (held) hand.remove(held);
-      held = weapon ? (weapon === 'breaker' ? breaker : weapon === 'emp' ? grenade : WEAPONS[weapon]).clone(true) : null;
+      held = weapon ? WEAPONS[weapon].clone(true) : null;
       if (!held) return;
       held.position.set(-0.24, 0, 0.01);
       if (weapon !== 'baton' && weapon !== 'bat') held.rotation.y = -Math.PI / 2;
-      held.scale.setScalar(weapon === 'scatter' || weapon === 'emp' ? 1.3 : weapon === 'breaker' ? 1.5 : weapon === 'blaster' || weapon === 'rail' ? 1 : 0.9);
+      held.scale.setScalar(weapon === 'emp' ? 1.4 : weapon === 'blaster' || weapon === 'rail' ? 1.1 : weapon === 'breaker' ? 1 : 0.9);
       held.traverse(o => { if (o.isMesh) o.castShadow = true; });
       hand.add(held);
     },
