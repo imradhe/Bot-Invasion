@@ -76,4 +76,8 @@ out = out.replace('return { w, fl, q, sky,', f'const bins = {bins};\n  return {{
 # 'high' runs laptops hot, so it is only used when asked for with ?q=high
 assert "/nvidia|radeon|apple m|geforce/i.test(gpu) ? 'high' : 'medium'" in out
 out = out.replace("/nvidia|radeon|apple m|geforce/i.test(gpu) ? 'high' : 'medium'", "'medium' /* 'high' runs laptops hot: add ?q=high to ask for it */")
+# at IIIT the ground floor is called the first floor
+out = out.replace("['Ground floor', 'First floor', 'Second floor', 'Third floor', 'Fourth floor', 'Fifth floor']", "['First floor', 'Second floor', 'Third floor', 'Fourth floor', 'Fifth floor', 'Sixth floor']")
+labs = open('vendor/iiith3d/labs.js').read().replace("STOREY = ['Ground', 'First', 'Second', 'Third']", "STOREY = ['First', 'Second', 'Third', 'Fourth']")
+open('vendor/iiith3d/labs.js', 'w').write(labs)
 open('src/campus.js', 'w').write(out)

@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Campus Pet Rescue: placement plan</title><link rel="icon" href="data:,">
+<title>Bot Invasion: The IIIT Rescue: placement plan</title><link rel="icon" href="data:,">
 <style>
   html,body{margin:0;height:100%;font:14px system-ui,sans-serif;background:#14181d;color:#eee}
   body{display:grid;grid-template-columns:1fr minmax(320px,42%);}
@@ -50,26 +50,23 @@ $('c').addEventListener('pointermove', e => drag && map.pan(e.movementX, e.movem
 $('c').addEventListener('pointerup', () => drag = false);
 
 function build(game) {
-  const P = M.places, { loot, rescue, combat, hints } = game;
+  const { combat } = game;
   const count = kinds => Object.entries(kinds.reduce((c, k) => ({ ...c, [k]: (c[k] || 0) + 1 }), {})).map(([k, n]) => `${n} ${k}`).join(', ');
   const group = (title, prefix, color, list, note) => ({ title, color, note, items: list.map((o, i) => ({ id: `${prefix}${i + 1}`, x: o.x, y: o.y, what: o.what, place: game.locate(o.x, o.y) })) });
-  const road = combat.patrols.filter(p => !p.indoor), guard = combat.patrols.filter(p => p.indoor);
-  const PAIRS = [['scout', 'scout'], ['scout', 'shooter'], ['shooter', 'shooter'], ['scout', 'brute']];
+  const squads = canteen => combat.squads.filter(q => !!q.canteen === canteen).map(q => {
+    const a = q.points[0], b = q.points.at(-1), mid = q.points[q.points.length >> 1];
+    return { ...mid, what: `${q.name}: ${count(q.kinds)}. Walks between ${a.x.toFixed(0)}, ${a.y.toFixed(0)} and ${b.x.toFixed(0)}, ${b.y.toFixed(0)}` };
+  });
   return [
-    group('Key places', 'K', '#ffffff', [{ ...P.start, what: 'Player start' }, { ...rescue.shelter, what: 'Pet shelter' }, { ...loot.bench, what: 'Workbench' }], 'Weapons and armour are built at the workbench.'),
-    group('Bot camps and caged pets', 'C', '#ff3b30', combat.camps.map((c, i) => ({ ...c, what: `Zone ${i + 1}: ${c.name}. Pet: ${c.pet}. Bots: ${count(c.bots)}` })), 'Camps open in order. The boss appears at the zone 3 camp after all four pets are home.'),
-    group('Road patrols', 'P', '#ff8c42', road.map((p, i) => ({ ...p, what: count(PAIRS[i % 4]) })), 'Two bots each; they return 90 s after being destroyed if you are over 70 m away.'),
-    group('Room guards', 'G', '#c77dff', guard.map(p => ({ ...p, what: count(p.kinds) })), 'Inside academic blocks, ground floor.'),
-    group('Canteens (buy food)', 'F', '#ff5fa2', loot.canteens.map(c => ({ ...c, what: c.name })), 'Each canteen has its own menu. Chaat Canteen: tiffins 07:00–11:30, chaat until 19:00.'),
-    group('Labs', 'L', '#4cc9ff', loot.labs.map(c => ({ ...c, what: c.name })), '1–4 scrap, 1–2 circuits, 0–2 batteries; 20% empty; 40% chance of an alarm. Refills after 200 s.'),
-    group('Room bags', 'B', '#57e06b', loot.bags.map(c => ({ ...c, what: 'Forgotten bag' })), 'Scrap, maybe battery, circuit or money; 30% empty. Refills after 200 s.'),
-    group('Dustbins', 'D', '#b8c2cc', loot.bins.map(c => ({ ...c, what: 'Dustbin' })), '45% nothing; otherwise 1–3 scrap, rarely more. Refills after 240 s.'),
-    group('Hint signs', 'H', '#ffd23f', hints.list.map(h => ({ ...h, what: h.title })), ''),
+    group('Player start', 'S', '#ffffff', [{ ...game.player, what: 'Player start' }], ''),
+    group('Canteen guard squads', 'G', '#ff2a1a', squads(true), 'Two yellow, two blue and one red giant.'),
+    group('Street patrol squads', 'P', '#ffd21f', squads(false), 'One blue and two yellow. A wiped out squad returns 90 s later once you are over 70 m away.'),
+    group('Canteens', 'F', '#ff5fa2', M.places.canteens.map(c => ({ ...c, what: c.n })), ''),
   ];
 }
 function show() {
   const total = groups.reduce((s, g) => s + g.items.length, 0);
-  $('about').textContent = `${total} placements. x is metres east, y is metres north of the map centre point. Click a row to find it on the map; scroll to zoom in for the numbers. Loot spots are fixed, what is inside is random.`;
+  $('about').textContent = `${total} placements. x is metres east, y is metres north of the map centre point. Click a row to find it on the map; scroll to zoom in for the numbers.`;
   for (const group of groups) {
     const head = document.createElement('h2'), dot = document.createElement('i'); dot.style.background = group.color;
     head.append(dot, `${group.title} (${group.items.length})`);

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Campus Pet Rescue</title>
+<title>Bot Invasion: The IIIT Rescue</title>
 <link rel="icon" href="data:,">
 <style>
   html,body{margin:0;height:100%;overflow:hidden;background:#111;font:14px system-ui,sans-serif;color:#fff}
@@ -15,13 +15,10 @@
   .bar{height:9px;background:#333;margin-top:3px}
   .bar div{height:100%}
   #health{background:#53c653}
-  #armour{background:#4aa8ff}
-  #stamina{background:#ffd23f}
+    #stamina{background:#ffd23f}
   #status{top:12px;right:16px;text-align:right;line-height:1.25}
   #clock{font:700 24px ui-monospace,monospace}
-  #money{font:800 28px ui-monospace,monospace;color:#7ddc6f}
   #weapon{font-weight:800;font-size:17px}
-  #ammo{font:700 20px ui-monospace,monospace}
   #vitals{left:50%;bottom:26px;transform:translateX(-50%);width:min(340px,40vw);font-weight:800;font-size:12px;letter-spacing:1px}
   .vital{margin-top:4px}
   .vital span{display:flex;justify-content:space-between}
@@ -29,41 +26,54 @@
   .vital .bar.big{height:18px}
   #health-text{font-size:16px}
   #cross{position:fixed;left:50%;top:50%;width:6px;height:6px;margin:-3px;border-radius:50%;background:#fffd;box-shadow:0 0 3px #000;pointer-events:none}
-  #hint{right:14px;top:150px;width:260px;border-left:5px solid #ffd23f}
-  #hint[hidden]{display:none}
-  #hint b{font-size:16px;color:#ffd23f}
-  #hint p{margin:6px 0 0;line-height:1.4}
-  #items{right:14px;bottom:44px;display:flex;gap:6px}
-  #items div{background:#000b;border-radius:8px;padding:5px 7px;font-size:20px;min-width:30px;text-align:center}
-  #items b{display:block;font-size:13px}
-  #items .none{opacity:.4}
+  #goal{top:12px;left:16px;max-width:360px;font-weight:700;font-size:16px}
+  #goal small{position:static;display:block;opacity:1;color:#ffd23f;font-size:12px;letter-spacing:1px}
+  #way{position:fixed;transform:translate(-50%,-50%);color:#ffd23f;font-weight:800;white-space:nowrap}
+  #prompt{left:50%;bottom:110px;transform:translateX(-50%);font-weight:800;font-size:18px;color:#ffd23f}
+  #purse{font-weight:700;color:#9fe3ff;white-space:pre-line}
+  #clock.short{color:#ff5a4e}
+  #shop{position:fixed;inset:0;z-index:2;display:grid;place-content:center;justify-items:center;background:#000b;text-align:center}
+  #shop[hidden],#book-close[hidden]{display:none}
+  #shop ol{list-style:none;margin:0 0 16px;padding:0;display:grid;gap:8px}
+  #shop li button{width:340px;max-width:90vw;background:#1c2430;color:#fff;font-size:16px;text-align:left}
+  #shop li button:hover:not(:disabled){background:#2b3440}
+  #book-close{position:fixed;bottom:24px;width:100%;text-align:center;font-weight:700;font-size:18px;text-shadow:0 2px 8px #000;pointer-events:none}
+  #hint{left:16px;top:70px;max-width:300px;background:#000b;border-radius:4px;padding:10px 14px;font-size:15px;line-height:1.45;text-shadow:none;animation:say .5s ease both}
+  @keyframes say{from{opacity:0}}
+  #radar[hidden],#way[hidden],#fresh[hidden],#hint[hidden]{display:none}
+  #text{white-space:pre-line}
+  #cinema{position:fixed;inset:0;z-index:4}
+  #cinema[hidden],#cinema [hidden],body.watching .hud,body.watching #cross,body.watching #message,body.watching small{display:none}
+  #cinema .fade{position:absolute;inset:0;background:#000;pointer-events:none}
+  #cinema .bar-top,#cinema .bar-bottom{position:absolute;left:0;right:0;height:9vh;background:#000}
+  #cinema .bar-top{top:0}
+  #cinema .bar-bottom{bottom:0;height:17vh;display:flex;align-items:center;justify-content:center;padding:0 140px}
+  #cinema p{margin:0;font-size:19px;font-weight:600;text-align:center;max-width:760px;line-height:1.4}
+  #cinema .chip{position:absolute;top:12vh;left:24px;font:700 22px ui-monospace,monospace;background:#000b;padding:6px 14px;border-radius:8px}
+  #cinema p{animation:say .7s ease both}
+  @keyframes say{from{opacity:0}}
+  #cinema button{position:absolute;right:18px;bottom:calc(8.5vh - 18px);font-size:14px;padding:8px 16px;background:#2b3440;color:#fff}
+  #fresh{margin-top:8px;background:#2b3440;color:#fff;font-size:15px;padding:8px 18px}
   #place{right:16px;bottom:16px;font-size:18px;font-weight:700;font-style:italic}
-  #prompt{bottom:130px;left:50%;transform:translateX(-50%);font-size:18px;font-weight:600;text-align:center}
-  #prompt:empty{display:none}
   #message{position:fixed;top:22%;width:100%;text-align:center;font-size:24px;font-weight:700;text-shadow:0 2px 8px #000;pointer-events:none}
-  #boss{top:96px;left:50%;transform:translateX(-50%);text-align:center;font-weight:700}
-  #boss[hidden]{display:none}
-  #boss .bar{width:min(360px,60vw)}
-  #boss-bar{background:#c77dff}
   #hurt,#low{position:fixed;inset:0;box-shadow:inset 0 0 120px 30px #e00;opacity:0;pointer-events:none}
   #hurt{transition:opacity .2s}
   #menu{position:fixed;inset:0;display:grid;place-content:center;justify-items:center;text-align:center;background:#000a;z-index:2;padding:20px;overflow:auto}
-  #menu[hidden],#bag[hidden],#fresh[hidden]{display:none}
+  #menu[hidden]{display:none}
+  #locator{position:fixed;inset:0;z-index:3;display:grid;place-content:center;justify-items:center;gap:10px;background:#000d;font-weight:700}
+  #locator[hidden]{display:none}
+  #locator-map{border:2px solid #ffd23f;border-radius:8px}
   #menu p{max-width:520px}
-  #controls{font-size:13px;opacity:.85}
+  #controls{display:flex;flex-wrap:wrap;justify-content:center;gap:12px;margin:4px 0 18px;text-align:left;font-size:14px}
+  #controls[hidden]{display:none}
+  #controls section{background:#ffffff14;border-radius:10px;padding:10px 16px}
+  #controls h3{margin:0 0 8px;font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:#ffd23f}
+  #controls dl{display:grid;grid-template-columns:auto auto;align-items:center;gap:7px 14px;margin:0}
+  #controls dt{display:flex;justify-content:flex-end;gap:3px}
+  #controls dd{margin:0}
+  kbd{min-width:14px;padding:3px 7px;border:1px solid #ffffff55;border-bottom-width:3px;border-radius:5px;background:#1c2430;font:700 12px system-ui,sans-serif;text-align:center;white-space:nowrap}
   button{font:inherit;font-size:18px;padding:10px 28px;border:0;border-radius:8px;background:#ffd23f;color:#111;cursor:pointer}
   button:disabled{background:#4a525c!important;color:#aab3bd;cursor:default}
-  #fresh{margin-top:10px;background:#fff3;color:#fff;font-size:14px;padding:6px 16px}
-  #bag{position:fixed;inset:0;display:grid;place-items:center;background:#000b;z-index:2}
-  #bag>div{width:min(900px,94vw);max-height:92vh;overflow:auto;background:#161c24;border-radius:12px;padding:12px 20px;box-sizing:border-box;display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:20px}
-  #bag h2{margin:6px 0 10px}
-  #stats div{display:flex;justify-content:space-between;gap:12px;border-bottom:1px solid #fff1;padding:3px 0}
-  #stats b{text-align:right}
-  #shop-hint{color:#ffb267}
-  #shop-hint:empty{display:none}
-  #recipes{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px}
-  #recipes button{display:grid;gap:2px;text-align:left;font-size:13px;padding:8px 10px}
-  #recipes b{font-size:15px}
   #loading{position:fixed;inset:0;z-index:5;display:grid;place-content:center;justify-items:center;gap:14px;background:radial-gradient(circle at 50% 35%,#1d3a2c,#0c120f)}
   #loading h1{margin:0;font-size:38px}
   body.handheld #loading{padding:24px;text-align:center;font-size:17px;line-height:1.5}
@@ -72,42 +82,46 @@
   #load-bar{width:min(360px,70vw);height:10px;border-radius:5px;background:#ffffff22;overflow:hidden}
   #load-bar div{height:100%;width:3%;background:#ffd23f;transition:width .3s}
   #load-text{opacity:.8}
-  body.loading canvas,body.loading .hud,body.loading .box,body.loading #prompt,body.loading #cross{visibility:hidden}
+  body.loading canvas,body.loading .hud,body.loading .box,body.loading #cross{visibility:hidden}
   small{position:fixed;left:270px;bottom:4px;opacity:.7;font-size:11px;text-shadow:0 0 3px #000}
-  @media (max-width:700px){small{left:8px;bottom:auto;top:100%;}#items{bottom:240px}}
+  @media (max-width:700px){small{left:8px;bottom:auto;top:100%;}}
 </style>
 <script type="importmap">
 {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.188.0/examples/jsm/"}}
 </script>
 </head>
 <body class="loading">
-<div id="loading" role="status"><h1>Campus Pet Rescue</h1><div id="load-bar"><div></div></div><div id="load-text">Fetching the campus</div></div>
+<div id="loading" role="status"><h1>Bot Invasion: The IIIT Rescue</h1><div id="load-bar"><div></div></div><div id="load-text">Fetching the campus</div></div>
 <div id="low"></div>
 <div id="hurt"></div>
-<div id="radar" class="hud">
+<div id="radar" class="hud" hidden>
   <canvas id="minimap" width="240" height="170"></canvas>
 </div>
-<div id="status" class="hud"><div id="clock"></div><div id="money"></div><div id="weapon"></div><div id="ammo"></div></div>
+<div id="status" class="hud"><div id="clock"></div><div id="weapon"></div><div id="purse"></div></div>
+<div id="goal" class="hud"></div>
+<div id="way" class="hud" hidden></div>
+<div id="hint" class="hud" hidden></div>
+<div id="prompt" class="hud"></div>
 <div id="vitals" class="hud">
   <div class="vital"><span>HEALTH <b id="health-text">100</b></span><div class="bar big"><div id="health"></div></div></div>
-  <div class="vital"><span>ARMOUR <b id="armour-text">0</b></span><div class="bar"><div id="armour"></div></div></div>
   <div class="vital"><span>STAMINA</span><div class="bar"><div id="stamina"></div></div></div>
 </div>
 <div id="cross"></div>
-<div id="hint" class="box" hidden><b id="hint-title"></b><p id="hint-text"></p></div>
-<div id="items" class="hud"></div>
 <div id="place" class="hud"></div>
-<div id="prompt" class="box"></div>
 <div id="message"></div>
-<div id="boss" class="box" hidden>Overlord<div class="bar"><div id="boss-bar"></div></div></div>
-<div id="bag" hidden><div>
-  <section><h2>Stats</h2><div id="stats"></div></section>
-  <section><h2 id="shop-title">Workbench</h2><p id="shop-hint"></p><div id="recipes"></div><p><button id="bag-close">Close</button></p></section>
-</div></div>
+<div id="locator" hidden><div>LOCATOR · every bot, key places and your goal · L or Esc to close</div><canvas id="locator-map"></canvas></div>
+<div id="shop" hidden><h2></h2><p></p><ol></ol><button class="leave">Leave (E)</button></div>
+<div id="book-close" hidden>F · Close the register</div>
+<div id="cinema" hidden aria-label="Prologue"><div class="fade"></div><div class="bar-top"></div><div class="chip" hidden></div><div class="bar-bottom"><p></p></div><button>Skip (Esc)</button></div>
 <div id="menu" hidden>
   <h1 id="title"></h1><p id="text"></p>
-  <p id="controls">Mouse look · WASD move · Shift sprint · Space jump · C crouch · Q dodge · F action (search, buy, free, workbench)<br>Left click attack · Right click aim · 1 2 3 or wheel weapons · R reload · E eat · G EMP · V camera distance · Tab inventory · Esc pause · M mute</p>
-  <button id="go">Play</button><button id="fresh" hidden>New game</button>
+  <div id="controls">
+    <section><h3>Move</h3><dl><dt><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></dt><dd>Walk</dd><dt><kbd>Shift</kbd></dt><dd>Sprint</dd><dt><kbd>Space</kbd></dt><dd>Jump</dd><dt><kbd>C</kbd></dt><dd>Crouch and sneak</dd><dt><kbd>Q</kbd></dt><dd>Dodge</dd></dl></section>
+    <section><h3>Act</h3><dl><dt><kbd>Mouse</kbd></dt><dd>Look around</dd><dt><kbd>Left click</kbd></dt><dd>Attack</dd><dt><kbd>Right click</kbd></dt><dd>Aim</dd><dt><kbd>F</kbd></dt><dd>Use or pick up</dd><dt><kbd>E</kbd></dt><dd>Eat at a canteen</dd><dt><kbd>L</kbd></dt><dd>Locator, once found</dd></dl></section>
+    <section><h3>Game</h3><dl><dt><kbd>Esc</kbd></dt><dd>Pause</dd><dt><kbd>V</kbd></dt><dd>Camera distance</dd><dt><kbd>M</kbd></dt><dd>Sound on or off</dd></dl></section>
+  </div>
+  <button id="go">Play</button>
+  <button id="fresh" hidden>New game</button>
 </div>
 <small>Unofficial fan project · Map © OpenStreetMap contributors (ODbL)</small>
 <script src="map.js"></script>
@@ -116,7 +130,7 @@
   const handheld = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || (matchMedia('(pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches);
   if (handheld) {
     document.body.classList.add('handheld');
-    document.getElementById('loading').innerHTML = '<h1>Campus Pet Rescue</h1><p>This game is not playable on phones or tablets for now.</p><p>Please open it on a laptop or desktop with a keyboard and mouse.</p>';
+    document.getElementById('loading').innerHTML = '<h1>Bot Invasion: The IIIT Rescue</h1><p>This game is not playable on phones or tablets for now.</p><p>Please open it on a laptop or desktop with a keyboard and mouse.</p>';
   } else import('./src/main.js');
 </script>
 </body>

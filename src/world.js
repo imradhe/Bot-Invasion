@@ -6,6 +6,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildCampus } from './campus.js';
 import { closedBuildings, addShutters } from './closed.js';
 import { netCourt } from './court.js';
+import { roadKey } from './access.js';
 
 const M = window.MAP;
 export const BOUNDS = [-640, 520, -560, 560]; // [west, east, south, north], as far as the reference lets you walk
@@ -44,11 +45,17 @@ export function addSolid(x, y, r) {
 const zone = M.boundary || [];
 const enclosed = (M.enclosures || []).map(e => e.p); // walled off: nobody gets in
 const inZone = (x, y) => (!zone.length || zone.some(r => inRings(x, y, [r]))) && !enclosed.some(r => inRings(x, y, [r]));
+// roads closed in bots.html: their surface cannot be walked on, except where an open road crosses them
+const closedKeys = new Set(M.places.access?.roads || []);
+const shutRoads = M.roads.filter(r => closedKeys.has(roadKey(r))), openRoads = M.roads.filter(r => !closedKeys.has(roadKey(r)));
+const onRoad = (x, y, roads) => roads.some(r => r.p.some((b, i) => i && segmentDistance(x, y, r.p[i - 1][0], r.p[i - 1][1], b[0], b[1]) < r.w / 2));
+const roadShut = (x, y) => shutRoads.length > 0 && onRoad(x, y, shutRoads) && !onRoad(x, y, openRoads);
 /** Outside the map or the boundary, or in something the game put there, or in water. */
 export function outside(x, y, r) {
   const [X0, X1, Y0, Y1] = BOUNDS;
   if (x < X0 + r || x > X1 - r || y < Y0 + r || y > Y1 - r) return true;
   if (!inZone(x - r, y) || !inZone(x + r, y) || !inZone(x, y - r) || !inZone(x, y + r)) return true;
+  if (roadShut(x, y)) return true;
   for (const [px, py, pr] of around(x, y)) if (Math.hypot(x - px, y - py) < r + pr) return true;
   if (shut(x - r, y) || shut(x + r, y) || shut(x, y - r) || shut(x, y + r)) return true;
   return campus.w.water.some(ring => inRings(x, y, [ring]));
@@ -138,5 +145,40 @@ export async function buildWorld(renderer, scene, camera, progress) {
   }
   if (plaster.length) for (const [list, color] of [[plaster, '#d9cbb0'], [coping, '#8c3f2e']])
     scene.add(new THREE.Mesh(mergeGeometries(list), new THREE.MeshLambertMaterial({ color })));
+  addBlockades(scene);
   return campus;
+}
+
+/** A barrier across each end of a closed road, clear of the open roads it meets, so you can see why you are stopped. */
+function roadEnds() {
+  return shutRoads.flatMap(road => [road.p, [...road.p].reverse()].flatMap(p => {
+    let run = 1;
+    for (let i = 1; i < p.length; i++) {
+      const [ax, ay] = p[i - 1], [bx, by] = p[i], len = Math.hypot(bx - ax, by - ay);
+      for (; run < len; run += 1) {
+        const x = ax + (bx - ax) * run / len, y = ay + (by - ay) * run / len;
+        if (onRoad(x, y, openRoads)) continue;
+        const half = road.w / 2 + 0.3, nx = -(by - ay) / len * half, ny = (bx - ax) / len * half;
+        return [{ a: [x + nx, y + ny], b: [x - nx, y - ny] }];
+      }
+      run -= len;
+    }
+    return [];
+  }));
+}
+
+/** Red and white road barriers placed in bots.html. Nobody gets through one, walking or jumping. */
+function addBlockades(scene) {
+  const red = [], white = [];
+  for (const { a, b } of [...M.places.blockades || [], ...roadEnds()]) {
+    const dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy), turn = Math.atan2(dy, dx), n = Math.ceil(len / 1.5) || 1;
+    for (let k = 0; k < n; k++) {
+      const t = (k + 0.5) / n;
+      (k % 2 ? white : red).push(drape(new THREE.BoxGeometry(len / n + 0.02, 1.1, 0.55).rotateY(turn).translate(a[0] + dx * t, 0.55, -(a[1] + dy * t))));
+    }
+    // a row of overlapping round obstacles along its length
+    const posts = Math.ceil(len / 0.8) || 1;
+    for (let k = 0; k <= posts; k++) addSolid(a[0] + dx * k / posts, a[1] + dy * k / posts, 0.6);
+  }
+  for (const [list, color] of [[red, '#c8352b'], [white, '#f1ede4']]) if (list.length) scene.add(new THREE.Mesh(mergeGeometries(list), new THREE.MeshLambertMaterial({ color })));
 }

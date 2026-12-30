@@ -10,7 +10,20 @@ const [hero, robot, blaster, baton] = await Promise.all(
 // the scatter gun is the blaster model, bigger and in a hot colour
 const scatter = blaster.scene.clone(true);
 scatter.traverse(o => { if (o.isMesh) { o.material = o.material.clone(); o.material.color.set('#ff9a3c'); } });
-const WEAPONS = { blaster: blaster.scene, scatter, baton: baton.scene };
+// a cricket bat, lying the same way in the hand as the baton model does
+const bat = new THREE.Group();
+{
+  const size = new THREE.Box3().setFromObject(baton.scene).getSize(new THREE.Vector3());
+  const axis = size.x > size.y && size.x > size.z ? 'x' : size.y > size.z ? 'y' : 'z';
+  const part = (length, width, thick, at, color) => {
+    const dims = axis === 'x' ? [length, width, thick] : axis === 'y' ? [width, length, thick] : [thick, width, length];
+    const m = new THREE.Mesh(new THREE.BoxGeometry(...dims), new THREE.MeshStandardMaterial({ color, roughness: 0.7 }));
+    m.position[axis] = at; bat.add(m);
+  };
+  part(0.14, 0.045, 0.045, 0.05, '#1f1f1f');
+  part(0.36, 0.11, 0.05, 0.3, '#d9b577');
+}
+const WEAPONS = { blaster: blaster.scene, scatter, baton: baton.scene, bat };
 
 /** kind: 'hero' | 'robot'. Legs and body follow play(), the weapon arm can follow arm(). */
 export function makeActor(kind, height, tint, silhouette = false) {
@@ -82,7 +95,7 @@ export function makeActor(kind, height, tint, silhouette = false) {
       held = weapon ? WEAPONS[weapon].clone(true) : null;
       if (!held) return;
       held.position.set(-0.24, 0, 0.01);
-      if (weapon !== 'baton') held.rotation.y = -Math.PI / 2;
+      if (weapon !== 'baton' && weapon !== 'bat') held.rotation.y = -Math.PI / 2;
       held.scale.setScalar(weapon === 'scatter' ? 1.3 : weapon === 'blaster' ? 1 : 0.9);
       held.traverse(o => { if (o.isMesh) o.castShadow = true; });
       hand.add(held);

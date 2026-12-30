@@ -41,7 +41,7 @@ const KOHLI = [ // floor, lab, centre, wing
   [1, 'LTRC', 'Language Technologies|Research Center', [1, 2, 3, 4]],
   [2, 'CVIT', 'Center for Visual|Information Technology', [1, 3, 4]], [2, 'MLL', 'Machine Learning Lab', [2]],
   [3, 'DSAC', 'Data Sciences and|Analytics Center', [1, 2]], [3, 'CogSci', 'Cognitive Science Lab', [4]]];
-const AT = { 1: [-133.75, 4.1, .78, -.62], 2: [-112.75, 4.1, -.78, -.62], 3: [-112.75, .95, -.78, .62], 4: [-133.75, .95, .78, .62] }, STOREY = ['Ground', 'First', 'Second', 'Third'];
+const AT = { 1: [-133.75, 4.1, .78, -.62], 2: [-112.75, 4.1, -.78, -.62], 3: [-112.75, .95, -.78, .62], 4: [-133.75, .95, .78, .62] }, STOREY = ['First', 'Second', 'Third', 'Fourth'];
 export function kohliBoards({ K, B, world, scene }) {
   const steel = [.72, .75, .77], out = [], all = KOHLI.flatMap(([f, a, full, ws]) => ws.map(w => [f, a, full, w])), n = all.length, bw = 400, bh = 460;
   const c = document.createElement('canvas'); c.width = bw * 5; c.height = bh * Math.ceil(n / 5); const x = c.getContext('2d'); x.textAlign = 'center'; x.textBaseline = 'middle'; const pos = [], nor = [], uvs = [];

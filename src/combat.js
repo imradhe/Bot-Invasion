@@ -1,154 +1,298 @@
-// Weapons, robot camps, robot behaviour and everything that flies or sparks.
+// Patrol squads: where they walk, how they behave, the player's baton, and everything that flies or sparks.
 import * as THREE from 'three';
-import { blocked, addSolid, roadSpots } from './world.js';
-import { findPath, sees, walkable, nearestFree } from './nav.js';
+import { blocked, outside, campus, segmentDistance } from './world.js';
+import { findPath, sees, walkable, nearestFree, barred } from './nav.js';
 import { makeActor } from './character.js';
 import { sound } from './audio.js';
 
-export const WEAPONS = {
-  baton: { label: 'Stun baton', damage: 24, cooldown: 0.45, range: 2.3 },
-  blaster: { label: 'Pulse blaster', damage: 12, cooldown: 0.28, mag: 12, reload: 1.6, speed: 34, life: 0.85, pellets: 1, spread: 0, noise: 36 },
-  scatter: { label: 'Scatter gun', damage: 9, cooldown: 0.75, mag: 5, reload: 1.7, speed: 28, life: 0.36, pellets: 6, spread: 0.42, noise: 42 },
-};
+export const BATON = { label: 'Cricket bat', damage: 24, cooldown: 0.45, range: 2.3 };
 const KINDS = {
-  scout:   { hp: 46,  speed: 5.4, walk: 1.8, height: 1.1,  tint: '#ffe066', damage: 10, reach: 1.6, windup: 0.28, rest: 0.6 },
-  brute:   { hp: 230, speed: 3.3, walk: 1.3, height: 1.95, tint: '#ff8a75', damage: 38, reach: 2.5, windup: 0.65, rest: 1.0 },
-  shooter: { hp: 72,  speed: 3.8, walk: 1.5, height: 1.45, tint: '#8fc7ff', damage: 10, reach: 18,  windup: 0.55, rest: 1.0 },
-  relay:   { hp: 280, speed: 0,   walk: 0,   height: 3.2,  damage: 0, reach: 0, windup: 1, rest: 1 },
-  boss:    { hp: 2200, speed: 3.4, walk: 1.2, height: 3.6,  tint: '#c77dff', damage: 38, reach: 4.2, windup: 0.9,  rest: 1.0 },
+  yellow: { hp: 46,  speed: 5.4, walk: 1.8, height: 1.15, tint: '#ffd21f', damage: 10, reach: 1.6, windup: 0.28, rest: 0.6 },
+  blue:   { hp: 72,  speed: 3.8, walk: 1.8, height: 1.45, tint: '#2f7bff', damage: 10, reach: 18,  windup: 0.55, rest: 1.0 },
+  red:    { hp: 230, speed: 3.3, walk: 1.8, height: 2.4,  tint: '#ff2a1a', damage: 38, reach: 2.6, windup: 0.65, rest: 1.0 },
 };
+const SQUAD = ['yellow', 'blue', 'yellow']; // one blue for every two yellows
+const GUARD = [...SQUAD, 'blue', 'red'];    // the canteens get a second blue and a red giant
+// where each member walks, as [metres to the side, metres behind the squad's middle]
+const PLACES = [[-1.2, 0], [0, 1.2], [1.2, 0], [-1.2, 2.8], [1.2, 2.8]];
+export const SIGHT = 18; // how far a patrol sees ahead
+export const GAP = 37;   // closest two squads' beats may come: more than twice SIGHT, so only one is set off at a time
+const PACE = 1.6, BEAT = 22, SHORTEST = 8, GIVE_UP = 60;
 
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const angleTo = (a, b) => Math.atan2(b.x - a.x, -(b.y - a.y)); // as a model's rotation.y
 const turnToward = (from, to, k) => from + Math.atan2(Math.sin(to - from), Math.cos(to - from)) * Math.min(1, k);
-export function createCombat(scene, player, say, onDestroy) {
-  let rescue = null; // set once the pets exist
-  const bots = [], bolts = [], sparks = [];
-  const camps = window.MAP.places.camps.map(c => ({ ...c, name: c.n, ...nearestFree(c.x, c.y, 2), cleared: false, active: false }));
-  let destroyed = 0, boss = null, bossDown = false, sightRange = 26;
-  // roaming patrols all over campus, away from the shelter; they come back some time after being destroyed
-  const patrols = roadSpots(130, 1).filter(p => Math.hypot(p.x - window.MAP.places.shelter.x, p.y - window.MAP.places.shelter.y) > 60).map(p => ({ ...p, wait: 0 }));
-  function spawnPatrol(slot, i) {
-    const kinds = slot.kinds || [['scout', 'scout'], ['scout', 'shooter'], ['shooter', 'shooter'], ['scout', 'brute']][i % 4];
-    kinds.forEach((kind, n) => { const b = spawn(kind, slot, n); b.camp = null; b.patrol = slot; });
-    slot.wait = 90;
+
+// ---------- beats: the stretches of street the squads walk up and down ----------
+const clear = p => !outside(p.x, p.y, 0.7) && !campus.solidAt(p.x, p.y) && !blocked(p.x, p.y, 0.7);
+/** The unbroken walkable runs of a road, as points one metre apart. */
+function runs(road) {
+  const out = []; let run = [], over = 0;
+  for (let i = 1; i < road.length; i++) {
+    const [ax, ay] = road[i - 1], [bx, by] = road[i], len = Math.hypot(bx - ax, by - ay);
+    for (; over < len; over += 1) {
+      const p = { x: ax + (bx - ax) * over / len, y: ay + (by - ay) * over / len };
+      if (clear(p) && (!run.length || walkable(run[run.length - 1], p, 0.5))) run.push(p);
+      else { if (run.length) out.push(run); run = []; }
+    }
+    over -= len;
   }
+  if (run.length) out.push(run);
+  return out;
+}
+const apart = (points, beats) => points.every(p => beats.every(b => b.points.every(q => distance(p, q) >= GAP)));
+/** The longest stretch (up to BEAT metres) of these runs that stays GAP away from every beat so far. */
+function stretch(parts, beats) {
+  let best = [];
+  for (const run of parts) {
+    let from = 0;
+    for (let i = 0; i <= run.length; i++) {
+      const ok = i < run.length && apart([run[i]], beats);
+      if (ok && i - from < BEAT) continue;
+      const end = ok ? i + 1 : i;
+      if (end - from > best.length) best = run.slice(from, end);
+      from = i + 1;
+    }
+  }
+  return best.length > SHORTEST ? best : null;
+}
+/** The bots placed by hand in bots.html: those sharing a group number are a squad, the rest are on their own. */
+function placedSquads(marks, squads) {
+  const groups = new Map();
+  marks.forEach((m, i) => { const key = m.g || `solo ${i}`; groups.set(key, [...groups.get(key) || [], m]); });
+  for (const group of groups.values()) {
+    const h = group[0].h || 0; // the floor they are on: 0 outdoors
+    const posts = group.map(m => {
+      const from = barred(m.x, m.y, 0.5, h) ? nearestFree(m.x, m.y, 0.5, h) : { x: m.x, y: m.y };
+      const to = m.to ? { x: m.to[0], y: m.to[1] } : from;
+      return { from, to, length: distance(from, to) };
+    });
+    const radius = Math.max(0, ...group.map(m => m.r || 0));
+    const centre = { x: posts.reduce((s, p) => s + p.from.x, 0) / posts.length, y: posts.reduce((s, p) => s + p.from.y, 0) / posts.length };
+    // every metre or two of everywhere they go, so the player's start can be kept clear of them
+    const points = posts.flatMap(p => {
+      const n = Math.max(1, Math.ceil(p.length / 2));
+      return Array.from({ length: n + 1 }, (_, i) => ({ x: p.from.x + (p.to.x - p.from.x) * i / n, y: p.from.y + (p.to.y - p.from.y) * i / n }));
+    });
+    for (let a = 0; radius && a < 6.28; a += 0.25) points.push({ x: centre.x + Math.cos(a) * radius, y: centre.y + Math.sin(a) * radius });
+    squads.push({ posts, points, radius, centre, h, kinds: group.map(m => m.t), name: `Squad ${squads.length + 1}`, start: 0, way: 1 });
+  }
+}
+/**
+ * Line patrols walking side by side (roughly parallel and within 30 m) go opposite ways. Each such group keeps one
+ * rhythm: a full length takes the same time for all of them, and neighbours start from opposite ends.
+ */
+function opposeNeighbours(squads) {
+  const lines = squads.filter(q => !q.radius && q.posts?.every(p => p.length > 1)).map(q => {
+    const mean = key => ({ x: q.posts.reduce((s, p) => s + p[key].x, 0) / q.posts.length, y: q.posts.reduce((s, p) => s + p[key].y, 0) / q.posts.length });
+    const a = mean('from'), b = mean('to'), length = distance(a, b);
+    return { q, a, b, length, ux: (b.x - a.x) / length, uy: (b.y - a.y) / length };
+  });
+  /** How far apart two lines run, or Infinity if they are not side by side. */
+  const gap = (m, n) => {
+    if (m.q.h !== n.q.h) return Infinity;
+    if (Math.abs(m.ux * n.ux + m.uy * n.uy) < 0.94) return Infinity; // more than 20 degrees apart
+    const along = p => (p.x - m.a.x) * m.ux + (p.y - m.a.y) * m.uy;
+    const s0 = along(n.a), s1 = along(n.b), overlap = Math.min(m.length, Math.max(s0, s1)) - Math.max(0, Math.min(s0, s1));
+    if (overlap < 0.3 * Math.min(m.length, n.length)) return Infinity;
+    const mx = (n.a.x + n.b.x) / 2 - m.a.x, my = (n.a.y + n.b.y) / 2 - m.a.y, off = Math.abs(mx * m.uy - my * m.ux);
+    return off <= 30 ? off : Infinity;
+  };
+  const left = new Set(lines);
+  for (const root of lines) {
+    if (!left.delete(root)) continue;
+    const group = [{ line: root, way: 1 }]; // way: which way it sets off, measured along the first one
+    for (;;) { // take in the closest neighbour of the group each time, facing against it
+      let best = null;
+      for (const g of group) for (const n of left) { const d = gap(g.line, n); if (d < (best?.d ?? Infinity)) best = { d, n, way: -g.way }; }
+      if (!best) break;
+      left.delete(best.n); group.push({ line: best.n, way: best.way });
+    }
+    if (group.length < 2) continue;
+    const span = Math.max(...group.map(g => g.line.length));
+    for (const { line, way } of group) {
+      line.q.span = span;
+      line.q.phase = Math.sign(line.ux * root.ux + line.uy * root.uy) === way ? 0 : 1; // 1: starts at the far end
+    }
+  }
+}
+/** Roaming squads stroll to one spot after another inside their circle, as a body. */
+function roam(q, dt) {
+  const { centre, radius, offset } = q;
+  if (!q.goal || distance(offset, q.goal) < 0.3) {
+    q.goal = null;
+    for (let tries = 0; tries < 8 && !q.goal; tries++) {
+      const a = Math.random() * 6.28, r = Math.sqrt(Math.random()) * radius, next = { x: Math.cos(a) * r, y: Math.sin(a) * r };
+      const from = { x: centre.x + offset.x, y: centre.y + offset.y }, to = { x: centre.x + next.x, y: centre.y + next.y };
+      if (!barred(to.x, to.y, 0.6, q.h) && walkable(from, to, 0.5, q.h)) q.goal = next;
+    }
+    return;
+  }
+  const d = distance(offset, q.goal), step = Math.min(d, PACE * dt);
+  offset.x += (q.goal.x - offset.x) / d * step; offset.y += (q.goal.y - offset.y) / d * step;
+}
+/** One guard squad at each cluster of canteens. */
+function canteenBeats(beats) {
+  const groups = [];
+  for (const c of window.MAP.places.canteens) {
+    const g = groups.find(g => g.list.some(o => distance(o, c) < 70));
+    if (g) g.list.push(c); else groups.push({ list: [c] });
+  }
+  for (const g of groups) {
+    const mid = { x: g.list.reduce((s, c) => s + c.x, 0) / g.list.length, y: g.list.reduce((s, c) => s + c.y, 0) / g.list.length };
+    let best = null;
+    for (let r = 0; r <= 30 && !best; r += 3) for (let a = 0; a < 6.28 && !best; a += 0.5) {
+      const from = { x: mid.x + Math.cos(a) * r, y: mid.y + Math.sin(a) * r };
+      for (let turn = 0; turn < 3.14 && !best; turn += 0.4) {
+        const to = { x: from.x + Math.cos(turn) * 14, y: from.y + Math.sin(turn) * 14 };
+        const points = Array.from({ length: 15 }, (_, i) => ({ x: from.x + (to.x - from.x) * i / 14, y: from.y + (to.y - from.y) * i / 14 }));
+        if (points.every(clear) && walkable(from, to, 0.7) && apart(points, beats)) best = points;
+      }
+    }
+    const name = g.list.map(c => c.n).join(', ');
+    if (best) beats.push({ points: best, kinds: GUARD, name, canteen: true, start: 0, way: 1 });
+    else console.warn(`no room for a guard squad at ${name}`);
+  }
+}
+/** Two squads on every street that has room, walking opposite ways on stretches far apart. */
+function streetBeats(beats) {
+  const length = p => p.reduce((s, v, i) => i ? s + Math.hypot(v[0] - p[i - 1][0], v[1] - p[i - 1][1]) : 0, 0);
+  const streets = window.MAP.roads.filter(r => ['service', 'residential', 'pedestrian', 'track'].includes(r.k) && r.s !== 'dirt')
+    .map(r => ({ parts: runs(r.p), length: length(r.p) }))
+    .filter(s => s.length >= 60 && s.parts.reduce((n, p) => n + p.length, 0) >= 40)
+    .sort((a, b) => b.length - a.length);
+  // every street gets its first squad, from one half, before any gets its second, from the other
+  streets.forEach((s, i) => {
+    const all = s.parts.flat(), middle = all.length / 2;
+    let n = 0;
+    s.halves = [[], []];
+    for (const run of s.parts) { const cutAt = Math.max(0, Math.min(run.length, Math.ceil(middle - n))); s.halves[0].push(run.slice(0, cutAt)); s.halves[1].push(run.slice(cutAt)); n += run.length; }
+    s.squads = 0; s.name = `Street ${i + 1}`;
+  });
+  for (const half of [0, 1]) for (const s of streets) {
+    const points = stretch(s.halves[half], beats);
+    if (!points) continue;
+    beats.push({ points, kinds: SQUAD, name: s.name, start: half ? points.length - 1 : 0, way: half ? -1 : 1 });
+    s.squads++;
+  }
+  return streets;
+}
+const pointOn = (points, s) => {
+  const i = Math.max(0, Math.min(points.length - 2, Math.floor(s))), t = Math.max(0, Math.min(1, s - i)), a = points[i], b = points[i + 1];
+  return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+};
+
+export function createCombat(scene, player) {
+  const bots = [], bolts = [], sparks = [], squads = [];
+  let clock = 0; // seconds of patrolling, for the squads that keep time together
+  let destroyed = 0, sightRange = SIGHT;
+  // bots placed in bots.html replace the automatic patrols
+  const marks = window.MAP.bots || [];
+  let streets = [];
+  if (marks.length) { placedSquads(marks, squads); opposeNeighbours(squads); }
+  else { canteenBeats(squads); streets = streetBeats(squads); }
+  const squadsOnStreets = streets.map(s => s.squads);
 
   // ---------- effects ----------
   const sparkGeo = new THREE.BoxGeometry(0.09, 0.09, 0.09);
   const boltGeo = new THREE.CapsuleGeometry(0.07, 0.55, 2, 6).rotateX(Math.PI / 2);
   const mats = {};
   const glow = color => mats[color] ||= new THREE.MeshBasicMaterial({ color });
-  function burst(x, y, height, color, count, force = 4) {
+  function burst(x, y, height, color, count, force = 4, level = 0) {
     for (let i = 0; i < count; i++) {
       const m = new THREE.Mesh(sparkGeo, glow(color));
-      m.position.set(x, height, -y); scene.add(m);
+      m.position.set(x, height, -y); m.userData.level = level; scene.add(m);
       sparks.push({ m, life: 0.3 + Math.random() * 0.4,
         v: new THREE.Vector3((Math.random() - 0.5) * force, Math.random() * force, (Math.random() - 0.5) * force) });
     }
   }
-  function bolt(x, y, angle, speed, life, damage, friendly) {
-    const m = new THREE.Mesh(boltGeo, glow(friendly ? '#59f2ff' : '#ff4d4d'));
-    m.rotation.y = angle; m.position.set(x, 1, -y); scene.add(m);
-    bolts.push({ x, y, vx: Math.sin(angle) * speed, vy: -Math.cos(angle) * speed, life, damage, friendly, m });
+  function bolt(x, y, angle, speed, life, damage, h) {
+    const m = new THREE.Mesh(boltGeo, glow('#ff4d4d'));
+    m.rotation.y = angle; m.position.set(x, 1, -y); m.userData.level = h; scene.add(m);
+    bolts.push({ x, y, h, vx: Math.sin(angle) * speed, vy: -Math.cos(angle) * speed, life, damage, m });
   }
 
   // ---------- robots ----------
   const ringGeo = new THREE.RingGeometry(0.8, 1, 24).rotateX(-Math.PI / 2);
   const barBack = new THREE.SpriteMaterial({ color: '#111', depthTest: false });
   const barFront = new THREE.SpriteMaterial({ color: '#ff5252', depthTest: false });
-  function relayTower() {
-    const object = new THREE.Group(), metal = new THREE.MeshLambertMaterial({ color: '#59636e' });
-    const lamp = new THREE.MeshBasicMaterial({ color: '#ff4d4d' });
-    const add = (geo, mat, y) => { const m = new THREE.Mesh(geo, mat); m.position.y = y; m.castShadow = true; object.add(m); return m; };
-    add(new THREE.CylinderGeometry(0.5, 0.7, 0.4, 8), metal, 0.2);
-    add(new THREE.CylinderGeometry(0.09, 0.16, 2.8, 8), metal, 1.6);
-    for (const y of [1.5, 2.2, 2.9]) add(new THREE.BoxGeometry(1.3 - y * 0.25, 0.07, 0.07), metal, y);
-    const light = add(new THREE.SphereGeometry(0.24, 10, 8), lamp, 3.15);
-    let flashing = 0, t = 0;
-    return { object, pose() {}, hold() {}, flash() { flashing = 0.12; }, update(dt) {
-      t += dt; flashing -= dt; metal.emissive.setScalar(flashing > 0 ? 0.8 : 0); light.visible = t % 1 < 0.6;
-    } };
+  // where member n of a squad should be now
+  function place(squad, n) {
+    if (squad.radius) { // keeping its place in the squad as the squad roams
+      const p = squad.posts[n], x = p.from.x + squad.offset.x, y = p.from.y + squad.offset.y;
+      const at = barred(x, y, 0.45, squad.h) ? { x: squad.centre.x + squad.offset.x, y: squad.centre.y + squad.offset.y } : { x, y };
+      return { x, y, at };
+    }
+    if (squad.posts) { // to and fro between its two marks, or standing on the one
+      // side by side patrols run on one shared clock, so they never drift into step with each other
+      const p = squad.posts[n], span = squad.span || p.length;
+      const u = span ? (((squad.span ? clock : squad.s) * PACE) / span + (squad.phase || 0)) % 2 : 0, t = u > 1 ? 2 - u : u;
+      const spot = { x: p.from.x + (p.to.x - p.from.x) * t, y: p.from.y + (p.to.y - p.from.y) * t };
+      return { ...spot, at: spot };
+    }
+    const [side, back] = PLACES[n], way = squad.way;
+    const at = pointOn(squad.points, squad.s - way * back), next = pointOn(squad.points, squad.s - way * back + 1), prev = pointOn(squad.points, squad.s - way * back - 1);
+    const dx = next.x - prev.x, dy = next.y - prev.y, d = Math.hypot(dx, dy) || 1;
+    return { x: at.x - dy / d * side, y: at.y + dx / d * side, at };
   }
-  function spawn(kind, camp, i) {
-    const K = KINDS[kind], spread = camp.indoor ? 0.9 : 4, home = nearestFree(camp.x + Math.cos(i * 2.1) * spread, camp.y + Math.sin(i * 2.1) * spread, camp.indoor ? 0.45 : 0.7);
-    const actor = kind === 'relay' ? relayTower() : makeActor('robot', K.height, K.tint);
-    if (kind === 'shooter') actor.hold('blaster');
+  function spawn(squad, n) {
+    const kind = squad.kinds[n], K = KINDS[kind], spot = place(squad, n);
+    const home = barred(spot.x, spot.y, 0.45, squad.h) ? { x: spot.at.x, y: spot.at.y } : { x: spot.x, y: spot.y };
+    const actor = makeActor('robot', K.height, K.tint);
+    if (kind === 'blue') actor.hold('blaster');
     const ring = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color: '#ff3b30', transparent: true, opacity: 0.8 }));
     ring.visible = false;
-    const back = new THREE.Sprite(barBack), front = new THREE.Sprite(barFront);
-    front.center.set(0, 0.5); back.renderOrder = 1; front.renderOrder = 2;
-    back.visible = front.visible = false;
-    scene.add(actor.object, ring, back, front);
-    bots.push({ kind, K, camp, home: { ...home }, ...home, actor, ring, back, front, hp: K.hp, state: 'patrol', t: Math.random() * 3,
-      facing: Math.random() * 6.28, path: [], repath: 0, cool: 0, stun: 0, push: { x: 0, y: 0 }, seen: null, goal: null, cover: null, moving: 0 });
-    const bot = bots[bots.length - 1];
-    if (kind === 'relay') bot.unsolid = addSolid(bot.x, bot.y, 0.5);
-    return bot;
+    const bar = new THREE.Sprite(barBack), front = new THREE.Sprite(barFront);
+    front.center.set(0, 0.5); bar.renderOrder = 1; front.renderOrder = 2;
+    bar.visible = front.visible = false;
+    scene.add(actor.object, ring, bar, front);
+    for (const o of [actor.object, ring, bar, front]) o.userData.level = squad.h || 0;
+    bots.push({ kind, K, squad, n, h: squad.h || 0, ...home, actor, ring, back: bar, front, hp: K.hp, state: 'patrol', t: 0,
+      facing: Math.random() * 6.28, path: [], repath: 0, cool: 0, stun: 0, push: { x: 0, y: 0 }, seen: null, cover: null, moving: 0 });
   }
-  function removeBot(b) { b.unsolid?.(); scene.remove(b.actor.object, b.ring, b.back, b.front); }
+  function spawnSquad(squad) {
+    squad.s = squad.start; squad.way = squad.startWay; squad.wait = 90; squad.offset = { x: 0, y: 0 }; squad.goal = null;
+    squad.kinds.forEach((_, n) => spawn(squad, n));
+  }
+  squads.forEach(q => q.startWay = q.way);
+  function removeBot(b) { scene.remove(b.actor.object, b.ring, b.back, b.front); }
 
   function reset() {
     bots.forEach(removeBot); bots.length = 0;
     bolts.forEach(b => scene.remove(b.m)); bolts.length = 0;
-    boss = null;
-    for (const camp of camps) if (camp.active && !camp.cleared) camp.bots.forEach((k, i) => spawn(k, camp, i));
-    patrols.forEach(spawnPatrol);
-  }
-  function activate(camp) {
-    camp.active = true;
-    if (!camp.cleared) camp.bots.forEach((k, i) => spawn(k, camp, i));
-  }
-  function spawnBoss() {
-    boss = spawn('boss', { x: camps[2].x, y: camps[2].y }, 0);
-    boss.camp = null; boss.summons = 2;
+    squads.forEach(spawnSquad);
   }
 
-  /** Bots that already know where you are, sent to take a freed pet back. */
-  function ambush(at, kinds) {
-    kinds.forEach((kind, i) => {
-      spawn(kind, { x: at.x, y: at.y }, i);
-      const b = bots[bots.length - 1];
-      b.camp = null; b.state = 'chase'; b.seen = { x: player.x, y: player.y }; b.hunting = true;
-    });
-  }
-
+  // a bot that notices you tells its own squad, and nobody else
   function alert(b, at) {
-    if (b.state === 'dead' || b.kind === 'relay') return;
+    if (b.state === 'dead') return;
     b.seen = { x: at.x, y: at.y };
-    if (b.state === 'patrol' || b.state === 'search') {
-      b.state = 'alert'; b.t = 0.4; sound('alert');
-      for (const o of bots) if (o !== b && o.state === 'patrol' && distance(o, b) < 16) alert(o, at); // they call their friends
-    }
+    if (b.state !== 'patrol' && b.state !== 'search') return;
+    for (const o of bots) if (o.squad === b.squad && (o.state === 'patrol' || o.state === 'search')) { o.state = 'alert'; o.t = 0.4; o.seen = { ...b.seen }; }
+    sound('alert');
   }
-  function noise(at, radius) { for (const b of bots) if (distance(b, at) < radius) alert(b, at); }
+  const sameFloor = b => Math.abs(b.h - (player.h || 0)) < 1.8;
+  function noise(at, radius) { for (const b of bots) if (sameFloor(b) && distance(b, at) < radius) alert(b, at); }
 
   function damage(b, amount, from, knock) {
     if (b.state === 'dead') return;
     b.hp -= amount; b.actor.flash(); sound('hit');
-    burst(b.x, b.y, b.K.height * 0.6, '#ffd75e', 8);
-    const heavy = b.kind === 'boss' || b.kind === 'relay';
-    const d = distance(b, from) || 1, k = heavy ? 0 : knock / (b.kind === 'brute' ? 3 : 1);
+    burst(b.x, b.y, b.K.height * 0.6, '#ffd75e', 8, 4, b.h);
+    const d = distance(b, from) || 1, k = knock / (b.kind === 'red' ? 3 : 1);
     b.push.x = (b.x - from.x) / d * k; b.push.y = (b.y - from.y) / d * k;
-    if (!heavy && (b.kind !== 'brute' || amount > 20)) { b.stun = 0.3; b.ring.visible = false; if (b.state === 'windup') { b.state = 'chase'; b.cool = 0.4; } }
+    if (b.kind !== 'red') { b.stun = 0.3; b.ring.visible = false; if (b.state === 'windup') { b.state = 'chase'; b.cool = 0.4; } }
     alert(b, player);
-    if (b.kind === 'shooter') b.cover = findCover(b);
+    if (b.kind === 'blue') b.cover = findCover(b);
     if (b.hp > 0) return;
-    b.state = 'dead'; b.t = 2.5; destroyed++; sound('destroy');
-    burst(b.x, b.y, b.K.height * 0.5, '#ff9a3c', 30, 7);
+    b.state = 'dead'; b.t = 2.5; destroyed++; sound('destroy'); onDeath?.(b);
+    burst(b.x, b.y, b.K.height * 0.5, '#ff9a3c', 30, 7, b.h);
     b.ring.visible = b.back.visible = b.front.visible = false;
-    b.unsolid?.();
-    if (b.kind === 'boss') bossDown = true;
-    if (b.kind !== 'relay') onDestroy(b);
-    if (b.camp && !bots.some(o => o.camp === b.camp && o.state !== 'dead')) {
-      b.camp.cleared = true; sound('clear'); say(`${b.camp.name} camp cleared`);
-    }
   }
 
   function findCover(b) {
     for (let r = 3; r <= 12; r += 3) for (let a = 0; a < 6.28; a += 0.5) {
-      const p = { x: b.x + Math.cos(a) * r, y: b.y + Math.sin(a) * r };
-      if (!blocked(p.x, p.y, 0.6) && !sees(p, player)) return p;
+      const p = { x: b.x + Math.cos(a) * r, y: b.y + Math.sin(a) * r, h: b.h };
+      if (!barred(p.x, p.y, 0.6, b.h) && !sees(p, player)) return p;
     }
     return null;
   }
@@ -159,78 +303,41 @@ export function createCombat(scene, player, say, onDestroy) {
     let next = goal;
     if (b.repath <= 0) {
       b.repath = 0.5 + Math.random() * 0.3;
-      b.path = walkable(b, goal, 0.45) ? [] : findPath(b, goal);
-      while (b.path.length > 1 && walkable(b, b.path[1], 0.45)) b.path.shift(); // cut the grid's zigzags
+      b.path = walkable(b, goal, 0.45, b.h) ? [] : findPath(b, goal, 7000, b.h);
+      while (b.path.length > 1 && walkable(b, b.path[1], 0.45, b.h)) b.path.shift(); // cut the grid's zigzags
     }
     while (b.path.length && distance(b, b.path[0]) < 0.8) b.path.shift();
     if (b.path.length) next = b.path[0];
     const d = distance(b, next);
     if (d < 0.15) return;
     const step = Math.min(d, speed * dt), dx = (next.x - b.x) / d * step, dy = (next.y - b.y) / d * step;
-    if (!blocked(b.x + dx, b.y, 0.45)) b.x += dx;
-    if (!blocked(b.x, b.y + dy, 0.45)) b.y += dy;
+    if (!barred(b.x + dx, b.y, 0.45, b.h)) b.x += dx;
+    if (!barred(b.x, b.y + dy, 0.45, b.h)) b.y += dy;
     b.facing = turnToward(b.facing, angleTo(b, next), dt * 9);
     b.moving = speed;
   }
 
-  function thinkBoss(b, dt) {
-    const d = distance(b, player), alive = player.hp > 0;
-    b.moving = 0; b.cool -= dt; b.t -= dt;
-    if (b.state === 'patrol') { if (alive && d < 30) alert(b, player); return; }
-    if (b.state === 'alert') { b.facing = turnToward(b.facing, angleTo(b, player), dt * 5); if (b.t <= 0) b.state = 'chase'; return; }
-    if (!alive || d > 80) { b.state = 'patrol'; return; }
-    if (b.summons && b.hp < b.K.hp * b.summons / 3) {
-      b.summons--; ambush({ x: b.x, y: b.y }, ['scout', 'shooter']); say('The Overlord calls for help!'); sound('alert');
-    }
-    if (b.state === 'windup') {
-      if (b.attack === 'volley') b.facing = turnToward(b.facing, angleTo(b, player), dt * 3);
-      if (b.t > 0) return;
-      b.state = 'chase'; b.cool = b.K.rest;
-      if (b.attack === 'slam') {
-        sound('destroy');
-        for (let a = 0; a < 6.28; a += 0.25) burst(b.x + Math.cos(a) * 4, b.y + Math.sin(a) * 4, 0.3, '#c77dff', 3, 4);
-        if (distance(b, player) < 5.5) player.hit(b.K.damage, b);
-      } else {
-        sound('enemyShoot');
-        for (let i = -4; i <= 4; i++) {
-          const f = b.facing + i * 0.16;
-          bolt(b.x + Math.sin(f) * 1.8, b.y - Math.cos(f) * 1.8, f, 14, 1.8, 10, false);
-        }
-      }
-      return;
-    }
-    if (d < b.K.reach + 0.5 && b.cool <= 0) { b.attack = 'slam'; b.state = 'windup'; b.t = b.K.windup; }
-    else if (b.cool <= -1.2 && sees(b, player)) { b.attack = 'volley'; b.state = 'windup'; b.t = 0.8; }
-    else if (d > b.K.reach - 1) go(b, player, b.K.speed, dt);
-    else b.facing = turnToward(b.facing, angleTo(b, player), dt * 5);
-  }
-
   function think(b, dt) {
     const K = b.K, d = distance(b, player), alive = player.hp > 0;
-    if (b.kind === 'boss') return thinkBoss(b, dt);
-    if (b.kind === 'relay') { // calls scouts while you are near
-      const crew = bots.filter(o => o.camp === b.camp && o.state !== 'dead').length;
-      if ((b.t -= dt) <= 0 && alive && d < 35 && crew < 6) {
-        b.t = 9; const s = spawn('scout', b.camp, Math.floor(Math.random() * 6)); alert(s, player);
-      }
-      return;
-    }
     const sight = alive && d < 42 && sees(b, player);
     b.moving = 0; b.cool -= dt; b.t -= dt;
-    // notice the player: ahead of them within 18 m, or very close in any direction
+    // notice the player: ahead of them within sightRange, or very close in any direction
     const ahead = Math.cos(angleTo(b, player) - b.facing) > 0.2;
-    if ((b.state === 'patrol' || b.state === 'search') && sight && (d < (player.sneaking ? 3 : 9) || (d < sightRange * (player.sneaking ? 0.45 : 1) && ahead))) alert(b, player);
-    if ((sight || b.hunting && alive && d < 60) && b.state !== 'patrol') b.seen = { x: player.x, y: player.y };
+    if ((b.state === 'patrol' || b.state === 'search') && sight && (d < (player.sneaking ? 3 : 7) || (d < sightRange * (player.sneaking ? 0.45 : 1) && ahead))) alert(b, player);
+    if (sight && b.state !== 'patrol') b.seen = { x: player.x, y: player.y };
 
     if (b.state === 'alert') {
       b.facing = turnToward(b.facing, angleTo(b, b.seen), dt * 8);
       if (b.t <= 0) b.state = 'chase';
     } else if (b.state === 'patrol') {
-      if (b.t <= 0) { const span = b.patrol?.indoor ? 3 : 12; b.goal = nearestFree(b.home.x + (Math.random() - 0.5) * span, b.home.y + (Math.random() - 0.5) * span, 0.45); b.t = 3 + Math.random() * 4; }
-      if (b.goal && distance(b, b.goal) > 0.6) go(b, b.goal, K.walk, dt);
+      // fall in with the squad, hurrying if left behind
+      const goal = place(b.squad, b.n), far = distance(b, goal);
+      const to = barred(goal.x, goal.y, 0.45, b.h) ? goal.at : goal;
+      if (far > 0.25) go(b, to, Math.min(K.walk + 1.5, PACE + (far - 0.5)), dt);
     } else if (b.state === 'chase') {
-      if (!alive || distance(b, b.home) > 100) { b.state = 'patrol'; b.t = 0; b.goal = b.home; return; }
-      if (b.kind === 'shooter') {
+      const post = b.squad.posts?.[b.n], from = post ? post.from : b.squad.points[0], to = post ? post.to : b.squad.points.at(-1);
+      if (!alive || segmentDistance(b.x, b.y, from.x, from.y, to.x, to.y) > GIVE_UP + (b.squad.radius || 0)) { b.state = 'patrol'; return; }
+      if (b.kind === 'blue') {
         if (b.cover) {
           go(b, b.cover, K.speed, dt);
           if (distance(b, b.cover) < 0.8 || b.cool < -2) b.cover = null;
@@ -246,13 +353,13 @@ export function createCombat(scene, player, say, onDestroy) {
       } else go(b, b.seen, K.speed, dt);
       if (!sight && distance(b, b.seen) < 1.5) { b.state = 'search'; b.t = 5; }
     } else if (b.state === 'windup') {
-      b.facing = turnToward(b.facing, angleTo(b, player), dt * (b.kind === 'brute' ? 2.5 : 6));
+      b.facing = turnToward(b.facing, angleTo(b, player), dt * (b.kind === 'red' ? 2.5 : 6));
       if (b.t <= 0) {
         b.state = 'chase'; b.cool = K.rest;
-        if (b.kind === 'shooter') {
+        if (b.kind === 'blue') {
           // aim where you are heading, and fire a pair
           const lead = d / 22, aim = angleTo(b, { x: player.x + player.vx * lead, y: player.y + player.vy * lead });
-          for (const off of [-0.035, 0.05]) bolt(b.x + Math.sin(aim) * 0.8, b.y - Math.cos(aim) * 0.8, aim + off, 22, 1.3, K.damage, false);
+          for (const off of [-0.035, 0.05]) bolt(b.x + Math.sin(aim) * 0.8, b.y - Math.cos(aim) * 0.8, aim + off, 22, 1.3, K.damage, b.h);
           sound('enemyShoot');
           if (Math.random() < 0.4) b.cover = findCover(b);
         } else {
@@ -262,33 +369,33 @@ export function createCombat(scene, player, say, onDestroy) {
       }
     } else if (b.state === 'search') {
       b.facing += dt * 1.6;
-      if (b.t <= 0) { b.state = 'patrol'; b.t = 0; }
+      if (b.t <= 0) b.state = 'patrol';
     }
   }
 
   function updateBot(b, dt) {
     const h = b.K.height;
-    // far away bots are neither drawn nor thought about
-    const far = b.state !== 'dead' && b.kind !== 'boss' && distance(b, player) > 100;
+    // far away bots are not drawn or thought about; they just keep their place in the squad
+    const far = b.state !== 'dead' && distance(b, player) > 100;
     b.actor.object.visible = !far;
-    if (far) { b.ring.visible = b.back.visible = b.front.visible = false; b.state = 'patrol'; return; }
+    if (far) { const spot = place(b.squad, b.n).at; b.x = spot.x; b.y = spot.y; b.state = 'patrol'; b.sx = undefined; b.ring.visible = b.back.visible = b.front.visible = false; return; }
     if (b.state === 'dead') {
       b.actor.pose('die', { once: true });
       if (b.t < 0.8) b.actor.object.position.y -= dt * 1.2;
       b.t -= dt;
     } else {
       if (b.stun > 0) { b.stun -= dt; b.moving = 0; } else think(b, dt);
-      if (!blocked(b.x + b.push.x * dt, b.y + b.push.y * dt, 0.45)) { b.x += b.push.x * dt; b.y += b.push.y * dt; }
+      if (!barred(b.x + b.push.x * dt, b.y + b.push.y * dt, 0.45, b.h)) { b.x += b.push.x * dt; b.y += b.push.y * dt; }
       b.push.x *= Math.exp(-dt * 9); b.push.y *= Math.exp(-dt * 9);
       for (const o of bots) { // don't stand inside each other
         const d = distance(b, o);
-        if (o !== b && o.state !== 'dead' && d < 0.9 && d > 0.01) {
+        if (o !== b && o.h === b.h && o.state !== 'dead' && d < 0.9 && d > 0.01) {
           const x = b.x + (b.x - o.x) / d * dt * 2, y = b.y + (b.y - o.y) / d * dt * 2;
-          if (!blocked(x, y, 0.45)) { b.x = x; b.y = y; }
+          if (!barred(x, y, 0.45, b.h)) { b.x = x; b.y = y; }
         }
       }
-      const arm = b.state === 'windup' ? (b.kind === 'shooter' ? 'holding-right-shoot' : 'attack-melee-right')
-        : b.kind === 'shooter' && b.state === 'chase' ? 'holding-right' : null;
+      const arm = b.state === 'windup' ? (b.kind === 'blue' ? 'holding-right-shoot' : 'attack-melee-right')
+        : b.kind === 'blue' && b.state === 'chase' ? 'holding-right' : null;
       // draw a little behind the thinking, so steps, shoves and turns come out rounded
       if (b.sx === undefined || Math.hypot(b.x - b.sx, b.y - b.sy) > 3) { b.sx = b.x; b.sy = b.y; b.sf = b.facing; b.pace = 0; }
       const k = 1 - Math.exp(-dt * 14), px = b.sx, py = b.sy;
@@ -305,7 +412,7 @@ export function createCombat(scene, player, say, onDestroy) {
     b.ring.visible = b.state === 'windup' || b.state === 'alert';
     b.ring.material.color.set(b.state === 'alert' ? '#ffd23f' : '#ff3b30');
     b.ring.position.set(b.sx ?? b.x, 0.16, -(b.sy ?? b.y));
-    b.ring.scale.setScalar(b.state !== 'windup' ? 0.8 : b.kind === 'brute' ? 1.8 : b.kind === 'boss' ? (b.attack === 'slam' ? 5.5 : 2.4) : 1);
+    b.ring.scale.setScalar(b.state !== 'windup' ? 0.8 : b.kind === 'red' ? 1.8 : 1);
     const hurt = b.state !== 'dead' && b.hp < b.K.hp;
     b.back.visible = b.front.visible = hurt;
     if (hurt) {
@@ -315,58 +422,33 @@ export function createCombat(scene, player, say, onDestroy) {
     }
   }
 
-  // ---------- the player's weapons ----------
-  const gun = { weapon: 'baton', owned: new Set(['baton']), ammo: {}, reserve: {}, reloading: 0, cool: 0, swing: 0, aiming: 0 };
-  function unlock(name) { gun.owned.add(name); gun.ammo[name] = WEAPONS[name].mag; gun.reserve[name] ??= 0; }
-  function reload() {
-    const W = WEAPONS[gun.weapon];
-    if (!W.mag || gun.reloading || gun.ammo[gun.weapon] >= W.mag || !gun.reserve[gun.weapon]) return;
-    gun.reloading = W.reload; sound('reload');
-  }
-
-  /** A pulse that stuns and damages every bot near a point. */
-  function emp(at) {
-    const d = distance(player, at), k = Math.min(1, 14 / (d || 1));
-    const p = { x: player.x + (at.x - player.x) * k, y: player.y + (at.y - player.y) * k };
-    burst(p.x, p.y, 0.5, '#7fd8ff', 90, 14); sound('destroy');
-    for (const b of bots) if (b.state !== 'dead' && distance(b, p) < 7) {
-      damage(b, 20, p, 2);
-      if (b.state !== 'dead' && b.kind !== 'relay') { b.stun = b.kind === 'boss' ? 1.5 : 4; b.ring.visible = false; if (b.state === 'windup') b.state = 'chase'; }
-    }
-  }
+  // ---------- the player's baton ----------
+  const gun = { cool: 0, swing: 0, armed: false };
+  let onDeath = null;
   function attack() {
-    if (gun.cool > 0 || player.roll > 0) return;
-    const W = WEAPONS[gun.weapon];
-    if (gun.weapon === 'baton') {
-      gun.cool = W.cooldown; gun.swing = 0.35; sound('swing'); noise(player, 7);
-      for (const b of bots) if (distance(b, player) < W.range + (b.kind === 'brute' ? 0.4 : b.kind === 'boss' ? 1.6 : 0) &&
-          Math.cos(angleTo(player, b) - player.facing) > 0.35) damage(b, W.damage, player, 9);
-      return;
-    }
-    if (gun.reloading) return;
-    if (!gun.ammo[gun.weapon]) {
-      if (!gun.reserve[gun.weapon]) { gun.cool = 0.8; sound('empty'); say('Out of ammo. Craft more at the workbench.'); }
-      return reload();
-    }
-    gun.ammo[gun.weapon]--; gun.cool = W.cooldown; gun.aiming = 0.8;
-    for (let i = 0; i < W.pellets; i++) {
-      const f = player.facing + (W.pellets > 1 ? (i / (W.pellets - 1) - 0.5) * W.spread : 0);
-      bolt(player.x + Math.sin(f) * 0.7, player.y - Math.cos(f) * 0.7, f, W.speed, W.life, W.damage, true);
-    }
-    sound('shoot'); noise(player, W.noise);
-    if (!gun.ammo[gun.weapon]) reload();
+    if (!gun.armed || gun.cool > 0 || player.roll > 0) return;
+    gun.cool = BATON.cooldown; gun.swing = 0.35; sound('swing'); noise(player, 7);
+    for (const b of bots) if (sameFloor(b) && distance(b, player) < BATON.range + (b.kind === 'red' ? 0.5 : 0) &&
+        Math.cos(angleTo(player, b) - player.facing) > 0.35) damage(b, BATON.damage, player, 9);
   }
 
   function update(dt, firing) {
-    gun.cool -= dt; gun.swing -= dt; gun.aiming -= dt;
-    if (gun.reloading && (gun.reloading -= dt) <= 0) {
-      gun.reloading = 0;
-      const w = gun.weapon, n = Math.min(WEAPONS[w].mag - gun.ammo[w], gun.reserve[w]);
-      gun.ammo[w] += n; gun.reserve[w] -= n;
+    gun.cool -= dt; gun.swing -= dt; clock += dt;
+    for (const q of squads) {
+      const crew = bots.filter(b => b.squad === q && b.state !== 'dead');
+      // a wiped out squad comes back once you are well away
+      if (!crew.length) { if ((q.wait -= dt) <= 0 && distance(player, q.points[0]) > 70) spawnSquad(q); continue; }
+      // the squad moves along its beat only while all of it is on patrol
+      if (crew.every(b => b.state === 'patrol')) {
+        if (q.radius) roam(q, dt);
+        else if (q.posts) q.s += dt;
+        else {
+        q.s += q.way * PACE * dt;
+        if (q.s >= q.points.length - 1) { q.s = q.points.length - 1; q.way = -1; }
+        if (q.s <= 0) { q.s = 0; q.way = 1; }
+        }
+      }
     }
-    patrols.forEach((slot, i) => {
-      if (!bots.some(b => b.patrol === slot && b.state !== 'dead') && (slot.wait -= dt) <= 0 && distance(player, slot) > 70) spawnPatrol(slot, i);
-    });
     if (firing) attack();
 
     for (const b of bots) updateBot(b, dt);
@@ -376,16 +458,8 @@ export function createCombat(scene, player, say, onDestroy) {
       const s = bolts[i];
       for (let step = 0; step < 4 && s.life > 0; step++) { // small steps so a bolt cannot jump through anything
         s.x += s.vx * dt / 4; s.y += s.vy * dt / 4;
-        if (s.friendly) {
-          const b = bots.find(b => b.state !== 'dead' && distance(b, s) < (b.kind === 'brute' ? 0.95 : b.kind === 'boss' ? 1.8 : b.kind === 'relay' ? 0.8 : 0.6));
-          if (b) { s.life = 0; damage(b, s.damage, player, 3); }
-        } else if (player.hp > 0 && distance(player, s) < 0.55) {
-          if (player.roll <= 0) { s.life = 0; player.hit(s.damage, s); }
-        } else {
-          const pet = rescue.followers().find(p => p.state === 'following' && distance(p, s) < 0.45);
-          if (pet) { s.life = 0; rescue.hurt(pet, s.damage); }
-        }
-        if (s.life > 0 && blocked(s.x, s.y, 0.1)) { s.life = 0; burst(s.x, s.y, 1, '#cfd8dc', 5, 2); }
+        if (player.hp > 0 && distance(player, s) < 0.55 && player.roll <= 0) { s.life = 0; player.hit(s.damage, s); }
+        if (s.life > 0 && barred(s.x, s.y, 0.1, s.h)) { s.life = 0; burst(s.x, s.y, 1, '#cfd8dc', 5, 2, s.h); }
       }
       s.life -= dt; s.m.position.set(s.x, 1, -s.y);
       if (s.life <= 0) { scene.remove(s.m); bolts.splice(i, 1); }
@@ -398,11 +472,10 @@ export function createCombat(scene, player, say, onDestroy) {
   }
 
   return {
-    addPost: (at, kinds) => patrols.push({ x: at.x, y: at.y, kinds, indoor: true, wait: 0 }),
-    patrols, bots, camps, gun, update, attack, reload, reset, activate, spawnBoss, unlock, emp,
-    get hunters() { return bots.filter(b => ['alert', 'chase', 'windup'].includes(b.state) && distance(b, player) < 60).length; }, ambush, watch: r => rescue = r,
-    get destroyed() { return destroyed; }, set destroyed(n) { destroyed = n; },
-    get boss() { return boss; }, get bossDown() { return bossDown; },
+    bots, squads, gun, update, attack, reset,
+    get streets() { return squadsOnStreets; },
+    get destroyed() { return destroyed; },
     set sightRange(n) { sightRange = n; },
+    set onDeath(f) { onDeath = f; },
   };
 }

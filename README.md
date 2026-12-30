@@ -1,15 +1,8 @@
-# Campus Pet Rescue
+# Bot Invasion: The IIIT Rescue
 
 A three.js game on a map of the IIIT Hyderabad campus. Unofficial, not made or endorsed by the institute.
 
-Rogue bots have caged the campus pets. Four zones unlock in order, then the Overlord lands.
-
-1. **Canteen lawn:** clear the camp and walk Biscuit home.
-2. **Kohli court:** Miso's cage needs 3 batteries.
-3. **Football ground:** destroy the relay tower that calls bots.
-4. **Guest house:** hold out while you hack Peanut's lock.
-
-It is meant to be hard. Patrols roam the campus, bots call each other, ammunition runs out and you barely heal on your own. Sneak (C), search dustbins and lab doors for parts (nothing is marked on the map), buy food at the canteens and craft at the workbench beside the shelter.
+Bots have taken over the campus, the dogs are locked up and the students are missing. You are a fresher who has not registered yet. Find Blue Locus Robotics in CIE and take it from there. Stage 1 (prologue and the first missions) is playable.
 
 **Play:** <https://imradhe.github.io/campus-pet-rescue/>
 
@@ -25,11 +18,11 @@ Then open <http://localhost:8000>.
 
 ## Controls
 
-Mouse looks around, WASD / arrows move, Shift sprints, Space jumps, C crouches, Q dodges, E eats, F does every action (search, buy, free, workbench). Left click attacks, right click aims, 1 / 2 / 3 or the wheel switch weapons, R reloads, G throws an EMP, V changes camera distance, Tab opens stats and inventory, Esc pauses, M mutes.
+Mouse looks around, WASD / arrows move, Shift sprints, Space jumps, C crouches, Q dodges, F uses, left click swings, right click aims, L opens the locator, V changes camera distance, Esc pauses, M mutes.
 
 ## Art
 
-Characters and weapons are from Kenney's [Mini Characters](https://kenney.nl/assets/mini-characters) (CC0), in `assets/characters/`. Pets are from [Cube Pets](https://kenney.nl/assets/cube-pets) (CC0), in `assets/pets/`.
+Characters and weapons are from Kenney's [Mini Characters](https://kenney.nl/assets/mini-characters) (CC0), in `assets/characters/`. The Blue Locus Robotics logo and brochure in `assets/blue-locus/` are made for the game; the company is fictional.
 
 ## Credits
 

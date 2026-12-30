@@ -38,7 +38,7 @@ for key, f in floors.items():
 # Keep the boundary and game places already in the output (edited with editor.html). Other map edits are overwritten.
 try:
     old = json.loads(open(sys.argv[2]).read().split('window.MAP=', 1)[1].strip().rstrip(';'))
-    m.update({k: old[k] for k in ('boundary', 'enclosures', 'places') if k in old})
+    m.update({k: old[k] for k in ('boundary', 'enclosures', 'places', 'bots') if k in old})
 except (OSError, IndexError):
     pass
 open(sys.argv[2], 'w').write('// Campus map from OpenStreetMap, (c) OpenStreetMap contributors, ODbL. Via github.com/jupist/iiith3d\nwindow.MAP=' + json.dumps(m, separators=(',', ':')) + ';\n')

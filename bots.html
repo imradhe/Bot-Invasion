@@ -1,0 +1,620 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bot Invasion: The IIIT Rescue: bot markers</title><link rel="icon" href="data:,">
+<style>
+  html,body{margin:0;height:100%;font:14px system-ui,sans-serif;background:#14181d;color:#eee}
+  body{display:flex;flex-direction:column}
+  header,footer{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 12px}
+  button{font:inherit;padding:6px 12px;border:2px solid transparent;border-radius:6px;background:#38414d;color:#fff;cursor:pointer}
+  button i{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:6px}
+  button.on{border-color:#fff;font-weight:700}
+  button.save{background:#ffd23f;color:#111;font-weight:700}
+  button:disabled{opacity:.4;cursor:default}
+  #status{flex-basis:100%;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  canvas{flex:1;min-height:0;width:100%;cursor:crosshair;touch-action:none}
+  body{user-select:none;-webkit-user-select:none} /* or Shift-drag highlights text and the browser takes over the drag */
+  canvas.select{cursor:default}
+  select{font:inherit;padding:4px}
+  canvas.move{cursor:grab}
+  canvas.move.over{cursor:move}
+  #panel{background:#222a34;height:96px;overflow:auto;align-content:center;box-sizing:border-box}
+  #panel[data-empty] > :not(#who){display:none}
+  #panel[data-wall] > :not(#who):not(#delete){display:none}
+  #panel[data-room] > :not(#who):not(#room-name):not(#delete){display:none}
+  #panel:not([data-room]) #room-name{display:none}
+  #panel:not([data-item]) #item-kind{display:none}
+  #panel[data-item] > :not(#who):not(#room-name):not(#item-kind):not(#delete){display:none}
+  #panel[data-item] #room-name{display:inline-block}
+  #radius{width:220px}
+</style>
+</head>
+<body>
+<header>
+  <b>Bot markers</b>
+  <label>Map <select id="level"></select></label>
+  <button data-tool="select">⬉ Select (V)</button>
+  <button data-tool="move">✥ Move (M)</button>
+  <button data-tool="yellow"><i style="background:#ffd21f"></i>Yellow (1)</button>
+  <button data-tool="blue"><i style="background:#2f7bff"></i>Blue (2)</button>
+  <button data-tool="red"><i style="background:#ff2a1a"></i>Red giant (3)</button>
+  <button data-tool="patrol">Patrol squad (4)</button>
+  <button data-tool="guard">Guard squad (5)</button>
+  <button data-tool="block">▬ Blockade (B)</button>
+  <button data-tool="access">⛔ Access (A)</button>
+  <button data-tool="key">★ Key room (K)</button>
+  <button data-tool="item">◆ Items (I)</button>
+  <button id="undo">Undo (⌘Z)</button>
+  <button id="clear">Remove all</button>
+  <button id="save" class="save">Save to game (⌘S)</button>
+  <span id="status"></span>
+</header>
+<header id="panel">
+  <b id="who"></b>
+  <input id="room-name" placeholder="Name this room" maxlength="60" size="34">
+  <select id="item-kind"><option>story</option><option>dog</option><option>part</option><option>rare</option><option>cctv</option><option>boss</option><option>start</option></select>
+  <span>Movement:</span>
+  <button data-move="stand">Stand</button>
+  <button data-move="radius">Circle</button>
+  <button data-move="line">Draw line (L)</button>
+  <label id="size">Radius <input id="radius" type="range" min="3" max="60" step="1"> <output id="metres"></output></label>
+  <button data-group="patrol">Group as patrol (P)</button>
+  <button data-group="guard">Group as guard (G)</button>
+  <button id="ungroup">Make individual (U)</button>
+  <button id="copy">Duplicate (D)</button>
+  <button id="delete">Delete (⌫)</button>
+</header>
+<canvas id="c"></canvas>
+<footer><b>Select</b> (V): click a bot or squad, or drag a box; Shift adds. It never moves anything. <b>Move</b> (M): drag bots (a squad moves together, Alt-drag moves one) or drag the white handle. <b>Individual</b> (1–3): click to place; it can stand, roam a circle or walk a line. <b>Patrol squad</b> (4): 2 yellow + 1 blue on a line; click, or drag to draw it. <b>Guard squad</b> (5): 2 yellow + 2 blue + 1 red in a circle. <b>Blockade</b> (B): click a road to close it across its whole width, or drag to draw your own. <b>Access</b> (A): click a road or building to close or open it (green is open, red is closed); drag to do several. <b>Key room</b> (K): on a floor map, click a room to mark it and give it a name; Delete or right-click unmarks. <b>Items</b> (I): numbered dots are story items, dogs, parts, rare finds and cameras; squares are canteens. Drag to move, double-click to add one, rename it or change its kind above the map, Delete removes. Right-click removes, Esc deselects, scroll zooms, Space or right-drag pans.</footer>
+<script src="map.js"></script>
+<script type="module">
+import { createMap } from './src/map2d.js';
+import { buildingList, isOpen, inRings, roadKey } from './src/access.js';
+import { floorPlans } from './src/floors.js';
+const $ = id => document.getElementById(id);
+const M = window.MAP;
+const COLOR = { yellow: '#ffd21f', blue: '#2f7bff', red: '#ff2a1a' };
+let bots = structuredClone(M.bots || []), tool = 'select', dirty = false, note = '', box = null, rubber = null;
+const picked = new Set();
+const history = [];
+/** Markers saved before there were three types: squads become patrol or guard, and everyone gets a way to move. */
+function upgrade() {
+  let changed = 0;
+  for (const g of new Set(bots.map(b => b.g).filter(Boolean))) {
+    const list = bots.filter(b => b.g === g);
+    if (list.every(b => b.s)) continue;
+    const s = list.some(b => b.t === 'red' || b.r) ? 'guard' : 'patrol', r = Math.max(0, ...list.map(b => b.r || 0)) || 12;
+    for (const b of list) { b.s = s; if (s === 'guard') { delete b.to; b.r = r; } else { delete b.r; b.to ||= [+(b.x + 20).toFixed(1), b.y]; } }
+    changed++;
+  }
+  return changed;
+}
+const upgraded = upgrade();
+if (upgraded) { dirty = true; note = `${upgraded} older squads or bots were updated to the new types. Check them, then Save.`; }
+const keep = () => history.push(JSON.stringify({ bots, shelf, bars, access, keys, items, canteens, level: level && [level.in, level.f] }));
+// rooms you have marked as important: { in, f, name, at: [x, y] }
+let keys = structuredClone(M.places.keyRooms || []), keyRoom = null, hover = null; // keyRoom: the selected one
+const roomAt = p => level.rooms.map(r => ({ r, d: Math.hypot(r.at[0] - p[0], r.at[1] - p[1]) })).filter(n => n.d < 5).sort((a, b) => a.d - b.d)[0]?.r || null;
+// which roads and buildings are shut: see src/access.js
+const [floors, world] = await Promise.all(['floors', 'world'].map(n => fetch(`data/${n}.json`).then(r => r.json())));
+const buildings = buildingList(floors, world.xf);
+let access = structuredClone(M.places.access || { buildings: {}, roads: [] }), brush = null;
+// one map outdoors and one for every floor indoors: bots holds the markers of the map on show, shelf all the others
+let level = null, shelf = [], plans = [];
+// everything placed for the story, and the canteens
+let items = structuredClone(M.places.items || []), canteens = structuredClone(M.places.canteens || []), thing = null, over = null, moving = null;
+const COLOURS = { start: '#ffffff', story: '#ffd21f', dog: '#c98a4b', part: '#35d0c0', rare: '#c77dff', cctv: '#ff5d8f', boss: '#ff3b30' };
+const itemsHere = () => items.filter(o => level ? o.in === level.in && o.f === level.f : !o.in);
+const spotOf = o => o.at || [o.x, o.y]; // canteens keep x and y
+const thingsHere = () => [...itemsHere(), ...(level ? [] : canteens)];
+function removeThing(o) { if (!o.at) return; keep(); items = items.filter(i => i !== o); if (thing === o) thing = null; over = null; changed(); }
+function drawItems(g, to) {
+  if (tool === 'item') { g.fillStyle = '#0b0f1455'; g.fillRect(0, 0, g.canvas.width, g.canvas.height); } // bots step back
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  for (const o of thingsHere()) {
+    const [x, y] = to(spotOf(o)), r = o === thing ? 10 : 8;
+    g.beginPath(); o.at ? g.arc(x, y, r, 0, 7) : g.rect(x - r, y - r, r * 2, r * 2);
+    g.fillStyle = o.at ? COLOURS[o.kind] : '#2e9e5b'; g.fill(); g.lineWidth = o === thing ? 3 : 1.5; g.strokeStyle = o === thing ? '#fff' : '#000'; g.stroke();
+    g.fillStyle = o.at ? '#000' : '#fff'; g.font = 'bold 9px system-ui'; g.fillText(o.at ? o.id : '₹', x, y + 0.5);
+  }
+  for (const o of [over, thing]) if (o && thingsHere().includes(o)) {
+    const [x, y] = to(spotOf(o)), text = o.at ? `${o.id}. ${o.label}` : o.n;
+    g.font = 'bold 12px system-ui'; const w = g.measureText(text).width;
+    g.fillStyle = '#000d'; g.fillRect(x - w / 2 - 6, y - 30, w + 12, 18); g.fillStyle = '#fff'; g.fillText(text, x, y - 21);
+  }
+  g.textBaseline = 'alphabetic';
+}
+const keysHere = () => level ? keys.filter(k => k.in === level.in && k.f === level.f) : [];
+const onMap = (b, l) => l ? b.in === l.in && b.f === l.f : !b.in;
+function sortMarkers(l) {
+  const all = [...shelf, ...bots];
+  level = l; bots = all.filter(b => onMap(b, l)); shelf = all.filter(b => !onMap(b, l));
+}
+function showMap(l) {
+  sortMarkers(l); picked.clear(); bar = null; keyRoom = hover = thing = over = null; note = '';
+  if (!l && tool === 'key') tool = 'select';
+  if (l) { // fill the screen with the building
+    if (tool === 'block' || tool === 'access') tool = 'select';
+    const pts = l.rings.flat(2), xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+    map.view.x = (Math.min(...xs) + Math.max(...xs)) / 2; map.view.y = (Math.min(...ys) + Math.max(...ys)) / 2;
+    map.view.k = Math.min(12, 0.9 * $('c').width / (Math.max(...xs) - Math.min(...xs)), 0.9 * $('c').height / (Math.max(...ys) - Math.min(...ys)));
+  } else Object.assign(map.view, { x: -80, y: -20, k: Math.min($('c').width / 900, $('c').height / 800) });
+  map.paint();
+}
+/** The list of maps follows which buildings are open. */
+let listed = '';
+function listMaps() {
+  const open = buildings.filter(b => b.interior && isOpen(b, access)), signature = open.map(b => b.key).join();
+  if (signature !== listed) {
+    listed = signature; plans = floorPlans({ floors, world }, open);
+    $('level').replaceChildren(new Option('Campus (outdoors)', ''), ...plans.map(p => new Option(p.name, `${p.in}|${p.f}`)));
+  }
+  if (level && !plans.some(p => p.in === level.in && p.f === level.f)) sortMarkers(null);
+  $('level').value = level ? `${level.in}|${level.f}` : '';
+}
+/** The floor plan, over the top of the campus. */
+function drawFloor(g, to, view) {
+  g.fillStyle = '#11161d'; g.fillRect(0, 0, g.canvas.width, g.canvas.height);
+  const shape = rings => { g.beginPath(); for (const ring of rings) { ring.forEach((p, i) => g[i ? 'lineTo' : 'moveTo'](...to(p))); g.closePath(); } };
+  g.fillStyle = '#6d7480'; for (const rings of level.rings) { shape(rings); g.fill('evenodd'); }
+  g.fillStyle = '#8b93a0'; g.strokeStyle = '#2a2f37'; g.lineWidth = 1; for (const ring of level.stairs) { shape([ring]); g.fill(); g.stroke(); }
+  if (level.doors.length) { g.fillStyle = '#20242b'; for (const rings of level.walls) { shape(rings); g.fill('evenodd'); } }
+  else { g.strokeStyle = '#20242b'; g.lineWidth = 2; for (const rings of level.walls) { shape(rings); g.stroke(); } }
+  g.strokeStyle = '#e0a14a'; g.lineWidth = Math.max(2, view.k * 0.3); for (const [a, b] of level.doors) { g.beginPath(); g.moveTo(...to(a)); g.lineTo(...to(b)); g.stroke(); }
+  if (view.k > 7) { g.fillStyle = '#fff'; g.font = '10px system-ui'; g.textAlign = 'center'; for (const room of level.rooms) g.fillText(room.name, ...to(room.at)); }
+}
+const segGap = ([x, y], [ax, ay], [bx, by]) => {
+  const dx = bx - ax, dy = by - ay, t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
+  return Math.hypot(x - ax - dx * t, y - ay - dy * t);
+};
+/** The road or else the building at a map point. */
+function thingAt(p) {
+  const road = M.roads.find(r => r.p.some((b, i) => i && segGap(p, r.p[i - 1], b) < r.w / 2 + 3 / map.view.k));
+  if (road) return { road };
+  const building = buildings.find(b => b.parts.some(rings => inRings(p, rings)));
+  return building ? { building } : null;
+}
+/** Close or open whatever is under the brush: a drag does to everything what it did to the first. */
+function paintAccess(e) {
+  const hitThing = thingAt(map.toMap(e.offsetX, e.offsetY));
+  if (!hitThing) return;
+  const { road, building } = hitThing, key = road ? roadKey(road) : building.key;
+  if (brush.done.has(key)) return;
+  brush.done.add(key);
+  const open = road ? !access.roads.includes(key) : isOpen(building, access);
+  if (brush.open === null) { brush.open = !open; keep(); }
+  if (open !== brush.open) {
+    if (road) access.roads = brush.open ? access.roads.filter(k => k !== key) : [...access.roads, key];
+    else if (brush.open === building.interior) delete access.buildings[key];
+    else access.buildings[key] = brush.open;
+  }
+  dirty = true;
+  note = `${road ? 'That stretch of road' : building.name} is ${brush.open ? 'open' : 'closed'}. Save to put it in the game.`;
+  map.paint();
+}
+// road barriers: each is a straight line from a to b
+let bars = structuredClone(M.places.blockades || []), bar = null; // bar: the selected one
+/** A barrier right across the road nearest to (x, y), or nothing if that is not on a road. */
+function acrossRoad(x, y) {
+  let best = null, bestGap = 4;
+  for (const road of M.roads) for (let i = 1; i < road.p.length; i++) {
+    const [ax, ay] = road.p[i - 1], [bx, by] = road.p[i], dx = bx - ax, dy = by - ay, len = Math.hypot(dx, dy);
+    if (!len) continue;
+    const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (len * len))), px = ax + dx * t, py = ay + dy * t;
+    const gap = Math.hypot(x - px, y - py) - road.w / 2;
+    if (gap < bestGap) {
+      const half = road.w / 2 + 1.2, nx = -dy / len * half, ny = dx / len * half; // a little past both kerbs
+      bestGap = gap; best = { a: [round(px + nx), round(py + ny)], b: [round(px - nx), round(py - ny)] };
+    }
+  }
+  return best;
+}
+function addBar(b) { keep(); bars.push(b); picked.clear(); bar = b; changed(); }
+function removeKey(k) { keep(); keys = keys.filter(o => o !== k); if (keyRoom === k) keyRoom = null; changed(); }
+function removeBar(b) { keep(); bars = bars.filter(o => o !== b); if (bar === b) bar = null; changed(); }
+const round = v => +v.toFixed(1);
+/** The squad a bot belongs to, or only itself. */
+const squadOf = b => b.g ? bots.filter(o => o.g === b.g) : [b];
+// individuals stand, roam a circle or walk a line; the two kinds of squad, who is in them, and the one way each moves
+const SQUADS = { patrol: { bots: ['yellow', 'blue', 'yellow'], move: 'line' }, guard: { bots: ['yellow', 'blue', 'red', 'blue', 'yellow'], move: 'radius' } };
+function placeSquad(kind, x, y, end) {
+  const g = newGroup(), types = SQUADS[kind].bots, [ex, ey] = end || [x + 20, y];
+  const list = types.map((t, i) => {
+    const b = { t, x: round(x + (i - (types.length - 1) / 2) * 1.5), y: round(y), g, s: kind };
+    if (kind === 'patrol') b.to = [round(ex + b.x - x), round(ey + b.y - y)]; else b.r = 12;
+    return b;
+  });
+  bots.push(...list); select(list);
+}
+const newGroup = () => Math.max(0, ...shelf.map(b => b.g || 0), ...bots.map(b => b.g || 0)) + 1;
+const moveOf = b => b.to ? 'line' : b.r ? 'radius' : 'stand';
+const centre = list => ({ x: list.reduce((s, b) => s + b.x, 0) / list.length, y: list.reduce((s, b) => s + b.y, 0) / list.length });
+/** Where the draggable handle of the selection is: the edge of its circle, or the end of its line. */
+function handle() {
+  const b = [...picked].at(-1);
+  if (!b) return null;
+  if (b.r) { const c = centre(squadOf(b)); return [c.x + b.r, c.y]; }
+  return b.to || null;
+}
+
+const map = createMap($('c'), (g, to, view) => {
+  listMaps();
+  if (level) drawFloor(g, to, view);
+  else {
+  for (const ring of [...M.boundary, ...(M.enclosures || []).map(e => e.p)]) { g.beginPath(); ring.forEach((p, i) => g[i ? 'lineTo' : 'moveTo'](...to(p))); g.closePath(); g.strokeStyle = '#ffd23f'; g.lineWidth = 2; g.stroke(); }
+  for (const c of M.places.canteens) {
+    const [x, y] = to([c.x, c.y]);
+    g.fillStyle = '#8c2f23'; g.fillRect(x - 5, y - 5, 10, 10);
+    if (view.k > 1.6) { g.fillStyle = '#fff'; g.font = 'bold 11px system-ui'; g.textAlign = 'left'; g.fillText(c.n, x + 8, y + 4); }
+  }
+  // shut roads are always marked; with the Access tool every building shows whether it is open
+  g.lineCap = 'round';
+  for (const road of M.roads) if (access.roads.includes(roadKey(road))) { g.beginPath(); road.p.forEach((p, i) => g[i ? 'lineTo' : 'moveTo'](...to(p))); g.strokeStyle = '#d8402f'; g.lineWidth = Math.max(3, road.w * view.k); g.stroke(); }
+  if (tool === 'access') for (const b of buildings) for (const rings of b.parts) {
+    g.beginPath(); for (const ring of rings) { ring.forEach((p, i) => g[i ? 'lineTo' : 'moveTo'](...to(p))); g.closePath(); }
+    g.fillStyle = isOpen(b, access) ? '#35c759cc' : '#d8402f99'; g.fill('evenodd');
+  }
+  }
+  const r = Math.max(5, Math.min(11, view.k * 2.2));
+  const drawn = new Set();
+  for (const b of bots) if (!drawn.has(b)) {
+    const squad = squadOf(b);
+    squad.forEach(o => drawn.add(o));
+    const c = centre(squad), [cx, cy] = to([c.x, c.y]), on = squad.some(o => picked.has(o));
+    if (b.r) { g.beginPath(); g.arc(cx, cy, b.r * view.k, 0, 7); g.fillStyle = on ? '#ffffff22' : '#ffffff0f'; g.fill(); g.strokeStyle = on ? '#fff' : '#ffffff77'; g.lineWidth = 1.5; g.stroke(); }
+    if (squad.length > 1) for (const o of squad) { g.beginPath(); g.moveTo(cx, cy); g.lineTo(...to([o.x, o.y])); g.strokeStyle = '#fff'; g.lineWidth = 2; g.stroke(); }
+  }
+  if (tool === 'key' && hover) { // the room you would mark by clicking here
+    const [x, y] = to(hover.at), w = (g.font = 'bold 12px system-ui', g.measureText(hover.name).width);
+    g.fillStyle = '#000c'; g.fillRect(x - w / 2 - 6, y - 26, w + 12, 18); g.fillStyle = '#fff'; g.textAlign = 'center'; g.fillText(hover.name, x, y - 13);
+    g.beginPath(); g.arc(x, y, 4, 0, 7); g.fill();
+  }
+  drawItems(g, to);
+  for (const k of tool === 'item' ? [] : keysHere()) { // the stars step aside for the item dots
+    const [x, y] = to(k.at);
+    g.font = 'bold 20px system-ui'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = k === keyRoom ? '#fff' : '#ffd21f'; g.strokeStyle = '#000'; g.lineWidth = 3; g.strokeText('★', x, y); g.fillText('★', x, y);
+    g.font = 'bold 12px system-ui'; g.strokeText(k.name, x, y + 17); g.fillText(k.name, x, y + 17); g.textBaseline = 'alphabetic';
+  }
+  for (const b of level ? [] : bars) {
+    g.lineCap = 'butt';
+    g.beginPath(); g.moveTo(...to(b.a)); g.lineTo(...to(b.b)); g.strokeStyle = b === bar ? '#fff' : '#000'; g.lineWidth = b === bar ? 11 : 8; g.stroke();
+    g.strokeStyle = '#f1ede4'; g.lineWidth = 5; g.stroke(); g.strokeStyle = '#c8352b'; g.setLineDash([6, 6]); g.stroke(); g.setLineDash([]);
+    g.lineCap = 'round';
+  }
+  for (const b of bots) if (b.to) {
+    g.beginPath(); g.moveTo(...to([b.x, b.y])); g.lineTo(...to(b.to)); g.strokeStyle = COLOR[b.t]; g.lineWidth = 2; g.setLineDash([6, 4]); g.stroke(); g.setLineDash([]);
+    g.beginPath(); g.arc(...to(b.to), 3, 0, 7); g.fillStyle = COLOR[b.t]; g.fill();
+  }
+  for (const b of bots) {
+    g.beginPath(); g.arc(...to([b.x, b.y]), b.t === 'red' ? r * 1.4 : r, 0, 7); g.fillStyle = COLOR[b.t]; g.fill();
+    g.strokeStyle = picked.has(b) ? '#fff' : '#000'; g.lineWidth = picked.has(b) ? 3 : 1.5; g.stroke();
+  }
+  if (rubber) { g.beginPath(); g.moveTo(...to(rubber[0])); g.lineTo(...to(rubber[1])); g.strokeStyle = '#fff'; g.lineWidth = 3; g.stroke(); }
+  const h = tool === 'move' && handle();
+  if (h) { const [x, y] = to(h); g.fillStyle = '#fff'; g.strokeStyle = '#000'; g.lineWidth = 1.5; g.fillRect(x - 6, y - 6, 12, 12); g.strokeRect(x - 6, y - 6, 12, 12); }
+  if (box) { g.setLineDash([4, 3]); g.strokeStyle = '#fff'; g.lineWidth = 1; g.strokeRect(box.x, box.y, box.w, box.h); g.setLineDash([]); }
+  const count = t => bots.filter(b => b.t === t).length;
+  const squads = new Set(bots.filter(b => b.g).map(b => b.g)).size, alone = bots.filter(b => !b.g).length;
+  const lost = level ? bots.filter(b => !level.rings.some(rings => inRings([b.x, b.y], rings))).length
+    : bots.filter(b => buildings.some(h => !isOpen(h, access) && h.parts.some(rings => inRings([b.x, b.y], rings)))).length;
+  $('status').textContent = note || (bots.length || shelf.length || bars.length ? `${level ? '' : `${bars.length} blockades · `}${count('yellow')} yellow, ${count('blue')} blue, ${count('red')} red · ${squads} squads, ${alone} individual${lost ? ` · ${lost} ${level ? 'off the floor (the game will move them onto it)' : 'inside a closed building (the game will move them out)'}` : ''}${shelf.length ? ` · ${shelf.length} on other maps` : ''}${dirty ? ' · not saved' : ''}`
+    : `No markers: the game uses its automatic patrols${dirty ? ' · not saved' : ''}`);
+  $('undo').disabled = !history.length;
+  $('clear').disabled = !bots.length && (!!level || !bars.length);
+  for (const b of document.querySelectorAll('[data-tool="block"], [data-tool="access"]')) b.disabled = !!level;
+  document.querySelector('[data-tool="key"]').disabled = !level;
+  for (const b of document.querySelectorAll('[data-tool]')) b.classList.toggle('on', b.dataset.tool === tool);
+  $('c').classList.toggle('select', tool === 'select' || tool === 'line');
+  $('c').classList.toggle('move', tool === 'move');
+  if (tool === 'line') $('c').classList.remove('select');
+  panel();
+});
+function panel() {
+  const list = [...picked], last = list.at(-1);
+  $('panel').toggleAttribute('data-empty', !last && !bar);
+  $('panel').toggleAttribute('data-wall', !!bar);
+  $('panel').toggleAttribute('data-room', !!keyRoom);
+  $('panel').toggleAttribute('data-item', !!thing);
+  if (thing) {
+    $('panel').removeAttribute('data-empty'); $('panel').removeAttribute('data-wall');
+    const menu = list => list.map(m => `${m.name} ₹${m.price}`).join(', ');
+    $('who').textContent = thing.at ? `Item ${thing.id}` : `${thing.n}: ${thing.menu ? menu(thing.menu) : thing.hours.map(h => menu(h.menu)).join(' | ')}`;
+    $('room-name').style.display = $('item-kind').style.display = thing.at ? '' : 'none';
+    if (thing.at) { if (document.activeElement !== $('room-name')) $('room-name').value = thing.label; $('item-kind').value = thing.kind; }
+    return;
+  }
+  $('room-name').style.display = $('item-kind').style.display = '';
+  if (keyRoom) {
+    $('panel').removeAttribute('data-empty'); $('who').textContent = '★ Key room';
+    if (document.activeElement !== $('room-name')) $('room-name').value = keyRoom.name;
+    return;
+  }
+  if (bar) { $('who').textContent = `Blockade, ${Math.round(Math.hypot(bar.b[0] - bar.a[0], bar.b[1] - bar.a[1]))} m`; return; }
+  if (!last) { $('who').textContent = 'Select a bot to set how it moves and which squad it is in.'; return; }
+  const oneSquad = last.g && list.every(b => b.g === last.g);
+  const name = b => b.s === 'guard' ? 'Guard squad' : 'Patrol squad';
+  $('who').textContent = list.length === 1 && !last.g ? `Individual ${last.t}` : oneSquad ? `${name(last)} of ${list.length}` : `${list.length} bots`;
+  // guard squads keep to circles, patrol squads to lines; individuals may do either
+  const kinds = new Set(affected().map(b => b.s).filter(Boolean));
+  for (const b of document.querySelectorAll('[data-move]')) {
+    const move = b.dataset.move;
+    b.disabled = move === 'stand' ? !!kinds.size : kinds.has(move === 'line' ? 'guard' : 'patrol');
+    b.classList.toggle('on', move === (tool === 'line' ? 'line' : moveOf(last)));
+  }
+  $('size').hidden = !last.r || tool === 'line';
+  if (last.r) { $('radius').value = last.r; $('metres').textContent = `${last.r} m`; }
+  for (const b of document.querySelectorAll('[data-group]')) b.disabled = affected().length < 2 || !!oneSquad && last.s === b.dataset.group && list.length === squadOf(last).length;
+  $('ungroup').disabled = !list.some(b => b.g);
+}
+sortMarkers(null); // saved markers for floors are kept aside until their map is picked
+map.resize();
+new ResizeObserver(() => map.resize()).observe($('c'));
+const changed = () => {
+  // anything new on a floor plan belongs to that floor
+  if (level) for (const b of bots) Object.assign(b, { in: level.in, f: level.f, h: level.h });
+  dirty = true; note = ''; map.paint();
+};
+function undo() { if (!history.length) return; const was = JSON.parse(history.pop());
+  ({ bots, shelf, bars, access, keys, items, canteens } = was); keyRoom = thing = over = null;
+  level = was.level && plans.find(p => p.in === was.level[0] && p.f === was.level[1]) || null;
+  picked.clear(); bar = null; changed(); }
+const select = (list, add) => { bar = null; keyRoom = null; thing = null; if (!add) picked.clear(); for (const b of list) picked.add(b); note = ''; map.paint(); };
+/** Give every selected bot (and the rest of its squad) the same kind of movement. */
+const affected = () => [...new Set([...picked].flatMap(squadOf))];
+function setRadius(r) { for (const b of affected()) { delete b.to; b.r = r; } }
+function setEnd(x, y) { // the squad walks the same way, keeping its shape
+  const last = [...picked].at(-1), dx = x - last.x, dy = y - last.y;
+  for (const b of affected()) { delete b.r; b.to = [round(b.x + dx), round(b.y + dy)]; }
+}
+function setMove(kind) {
+  const last = [...picked].at(-1);
+  if (kind === 'stand') { keep(); tool = 'select'; for (const b of affected()) { delete b.to; delete b.r; } return changed(); }
+  if (kind === 'radius') { keep(); tool = 'select'; setRadius(last.r || 12); return changed(); }
+  // a line is drawn on the map; one is there to start with
+  keep();
+  if (!last.to) setEnd(last.x + 20, last.y);
+  tool = 'line'; changed();
+  note = 'Drag on the map to draw the line, or click where it should end.'; map.paint();
+}
+/** Copies of the selected bots just to the side, squads staying squads, ready to drag. */
+function duplicate() {
+  if (!picked.size) return;
+  keep();
+  const shift = Math.max(3, round(30 / map.view.k)), groups = new Map();
+  let next = newGroup();
+  const copies = [...picked].map(o => {
+    const b = { ...o, x: round(o.x + shift), y: round(o.y - shift) };
+    if (o.to) b.to = [round(o.to[0] + shift), round(o.to[1] - shift)];
+    if (o.g) { if (!groups.has(o.g)) groups.set(o.g, next++); b.g = groups.get(o.g); }
+    return b;
+  });
+  bots.push(...copies);
+  tool = 'select'; select(copies); changed();
+}
+function group(kind) {
+  const list = affected(), last = [...picked].at(-1);
+  if (list.length < 2) return;
+  keep();
+  const id = newGroup(), r = Math.max(0, ...list.map(b => b.r || 0)) || 12;
+  const lead = last.to ? last : list.find(b => b.to), d = lead ? [lead.to[0] - lead.x, lead.to[1] - lead.y] : [20, 0];
+  for (const b of list) {
+    b.g = id; b.s = kind; delete b.r; delete b.to;
+    if (kind === 'guard') b.r = r; else b.to = [round(b.x + d[0]), round(b.y + d[1])];
+  }
+  select(list); changed();
+  const c = centre(list), spread = Math.round(2 * Math.max(...list.map(b => Math.hypot(b.x - c.x, b.y - c.y))));
+  if (spread > 15) { note = `Grouped, but this squad is spread about ${spread} m. Move its bots together if they should walk side by side.`; map.paint(); }
+}
+function ungroup() {
+  if (![...picked].some(b => b.g)) return;
+  keep();
+  for (const b of affected()) { delete b.g; delete b.s; }
+  changed();
+}
+function remove(list) {
+  if (!list.length) return;
+  keep();
+  bots = bots.filter(b => !list.includes(b)); list.forEach(b => picked.delete(b));
+  for (const b of bots) if (b.g && squadOf(b).length < 2) { delete b.g; delete b.s; }
+  changed();
+}
+// saving writes the whole map, so never write over changes this page hasn't seen
+const onDisk = () => fetch('map.js', { cache: 'no-store' }).then(r => r.ok ? r.text() : null).catch(() => null);
+let seen = onDisk();
+async function save() {
+  const [was, is] = [await seen, await onDisk()];
+  if (was && is && was !== is) { note = 'NOT saved: the map changed since you opened this page. Reload the page first, so nothing gets erased.'; return map.paint(); }
+  const res = await fetch('/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...M, places: { ...M.places, blockades: bars, access, keyRooms: keys, items, canteens }, bots: [...shelf, ...bots] }) }).catch(() => null);
+  if (res?.ok) { seen = onDisk(); M.bots = structuredClone([...shelf, ...bots]); M.places.blockades = structuredClone(bars); M.places.access = structuredClone(access); M.places.keyRooms = structuredClone(keys); M.places.items = structuredClone(items); M.places.canteens = structuredClone(canteens); dirty = false; note = `Saved ${shelf.length + bots.length} bots, ${bars.length} blockades and the access changes. Reload the game to see them.`; }
+  else note = 'NOT saved. Restart the server: python3 tools/editor_server.py';
+  map.paint();
+}
+document.querySelectorAll('[data-tool]').forEach(b => b.onclick = () => { tool = b.dataset.tool; map.paint(); });
+$('undo').onclick = undo;
+$('clear').onclick = () => {
+  if (!confirm(level ? `Remove every marker on ${level.name}?` : 'Remove every outdoor marker and blockade?')) return;
+  keep(); bots = []; if (!level) bars = []; bar = null; keyRoom = null; picked.clear(); changed();
+};
+$('c').addEventListener('dblclick', e => {
+  if (tool !== 'item' || thingsHere().some(o => under(e, spotOf(o)))) return;
+  keep(); thing = { id: Math.max(0, ...items.map(i => i.id)) + 1, kind: 'story', label: 'New item', at: at(e), ...(level ? { in: level.in, f: level.f, h: level.h } : {}) };
+  items.push(thing); changed();
+});
+addEventListener('pointerup', () => { moving = null; });
+$('level').onchange = e => { showMap(plans.find(p => `${p.in}|${p.f}` === e.target.value) || null); e.target.blur(); };
+$('save').onclick = save;
+document.querySelectorAll('[data-group]').forEach(b => b.onclick = () => group(b.dataset.group));
+$('ungroup').onclick = ungroup;
+$('delete').onclick = () => thing ? removeThing(thing) : keyRoom ? removeKey(keyRoom) : bar ? removeBar(bar) : remove([...picked]);
+$('room-name').onfocus = keep;
+$('room-name').oninput = e => { if (thing) thing.label = e.target.value; else keyRoom.name = e.target.value; dirty = true; map.paint(); };
+$('item-kind').onchange = e => { keep(); thing.kind = e.target.value; e.target.blur(); changed(); };
+$('copy').onclick = duplicate;
+document.querySelectorAll('[data-move]').forEach(b => b.onclick = () => setMove(b.dataset.move));
+$('radius').onpointerdown = keep;
+$('radius').oninput = e => { setRadius(+e.target.value); changed(); };
+addEventListener('keydown', e => {
+  if (e.target === $('room-name')) { if (e.key === 'Enter' || e.key === 'Escape') e.target.blur(); if (!e.metaKey && !e.ctrlKey) return; }
+  const t = { v: 'select', m: 'move', i: 'item', ...(level ? { k: 'key' } : { b: 'block', a: 'access' }), 1: 'yellow', 2: 'blue', 3: 'red', 4: 'patrol', 5: 'guard' }[e.key.toLowerCase()], key = e.key.toLowerCase();
+  if ((e.metaKey || e.ctrlKey) && key === 'z') { e.preventDefault(); return undo(); }
+  if ((e.metaKey || e.ctrlKey) && key === 's') { e.preventDefault(); return save(); }
+  if ((e.metaKey || e.ctrlKey) && key === 'd') { e.preventDefault(); return duplicate(); }
+  if (e.metaKey || e.ctrlKey) return;
+  if (key === 'd') duplicate();
+  if (t) { tool = t; map.paint(); }
+  if (key === 'g') group('guard');
+  if (key === 'p') group('patrol');
+  if (key === 'l' && picked.size && !affected().some(b => b.s === 'guard')) setMove('line');
+  if (key === 'u') ungroup();
+  if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); thing ? removeThing(thing) : keyRoom ? removeKey(keyRoom) : bar ? removeBar(bar) : remove([...picked]); }
+  if (e.key === 'Escape') { tool = 'select'; select([]); }
+  if (e.code === 'Space') { e.preventDefault(); space = true; }
+});
+addEventListener('keyup', e => { if (e.code === 'Space') space = false; });
+addEventListener('blur', () => space = false);
+addEventListener('beforeunload', e => dirty && e.preventDefault());
+
+const canvas = $('c');
+const at = e => map.toMap(e.offsetX, e.offsetY).map(round);
+const under = (e, p) => { const [x, y] = map.toScreen(p); return Math.hypot(x - e.offsetX, y - e.offsetY) < 12; };
+const hit = e => [...bots].reverse().find(b => under(e, [b.x, b.y]));
+/** The blockade under the pointer. */
+const hitBar = e => !level && bars.find(b => {
+  const [ax, ay] = map.toScreen(b.a), [bx, by] = map.toScreen(b.b), dx = bx - ax, dy = by - ay;
+  const t = Math.max(0, Math.min(1, ((e.offsetX - ax) * dx + (e.offsetY - ay) * dy) / (dx * dx + dy * dy || 1)));
+  return Math.hypot(e.offsetX - ax - dx * t, e.offsetY - ay - dy * t) < 8;
+});
+let press = null, space = false;
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+canvas.addEventListener('pointerdown', e => {
+  e.preventDefault();
+  document.activeElement?.blur?.(); // or Space would press the last button clicked
+  if (tool === 'item' && !space && (e.button === 0 || e.button === 2)) {
+    const found = thingsHere().find(o => under(e, spotOf(o)));
+    if (e.button === 2) return found && removeThing(found);
+    picked.clear(); keyRoom = null; bar = null; thing = found || null;
+    if (found) { keep(); moving = found; canvas.setPointerCapture(e.pointerId); }
+    return map.paint();
+  }
+  const bot = hit(e);
+  const starred = keysHere().find(k => under(e, k.at));
+  if (starred && (e.button === 2 || tool === 'key' && e.button === 0)) {
+    if (e.button === 2) return removeKey(starred);
+    picked.clear(); keyRoom = starred; return map.paint();
+  }
+  if (tool === 'key' && e.button === 0 && !space) { // the room nearest the click, or a spot of your own
+    const p = at(e), room = roomAt(p), spot = room ? room.at.map(round) : p;
+    const there = keysHere().find(k => k.at[0] === spot[0] && k.at[1] === spot[1]);
+    picked.clear();
+    if (there) { keyRoom = there; return map.paint(); }
+    keep(); keyRoom = { in: level.in, f: level.f, name: room ? room.name : 'Key room', at: spot }; keys.push(keyRoom);
+    return changed();
+  }
+  canvas.setPointerCapture(e.pointerId);
+  if (tool === 'access' && e.button === 0 && !space) { brush = { open: null, done: new Set() }; return paintAccess(e); }
+  const h = handle(), pan = space || e.button !== 0;
+  press = { x: e.offsetX, y: e.offsetY, button: e.button, pan, bot, wall: bot ? null : hitBar(e), grip: !pan && tool === 'move' && h && under(e, h), shift: e.shiftKey, alt: e.altKey, moved: false };
+});
+canvas.addEventListener('pointercancel', () => { press = box = rubber = brush = null; map.paint(); });
+canvas.addEventListener('pointermove', e => {
+  canvas.classList.toggle('over', !!(hit(e) || hitBar(e)));
+  if (brush) return paintAccess(e);
+  if (moving) { const p = at(e); if (moving.at) moving.at = p; else [moving.x, moving.y] = p; dirty = true; return map.paint(); }
+  if (tool === 'item') { const o = thingsHere().find(o => under(e, spotOf(o))) || null; if (o !== over) { over = o; map.paint(); } }
+  if (tool === 'key' && level) { const room = roomAt(at(e)); if (room !== hover) { hover = room; map.paint(); } }
+  if (!press) return;
+  if (!press.moved && Math.hypot(e.offsetX - press.x, e.offsetY - press.y) < 4) return;
+  const [x, y] = at(e);
+  if (press.pan) map.pan(e.movementX, e.movementY);
+  else if (tool === 'block') { rubber = [map.toMap(press.x, press.y).map(round), [x, y]]; map.paint(); }
+  else if (tool === 'move' && press.wall && !press.shift) {
+    const w = press.wall;
+    if (!press.moved) { keep(); picked.clear(); bar = w; press.from = map.toMap(press.x, press.y); press.start = [[...w.a], [...w.b]]; }
+    const dx = x - press.from[0], dy = y - press.from[1];
+    [w.a, w.b] = press.start.map(([px, py]) => [round(px + dx), round(py + dy)]);
+    changed();
+  }
+  else if (tool === 'patrol' && !press.bot && !press.shift || tool === 'line') {
+    rubber = [press.bot ? [press.bot.x, press.bot.y] : map.toMap(press.x, press.y).map(round), [x, y]];
+    if (tool === 'line' && press.bot && !picked.has(press.bot)) select(squadOf(press.bot));
+    map.paint();
+  } else if (press.grip) {
+    if (!press.moved) keep();
+    const last = [...picked].at(-1);
+    if (last.r) { const c = centre(squadOf(last)); setRadius(Math.max(3, Math.min(60, Math.round(Math.hypot(x - c.x, y - c.y))))); }
+    else setEnd(x, y);
+    changed();
+  } else if (tool === 'select' || press.shift) {
+    box = { x: Math.min(press.x, e.offsetX), y: Math.min(press.y, e.offsetY), w: Math.abs(e.offsetX - press.x), h: Math.abs(e.offsetY - press.y) };
+    map.paint();
+  } else if (press.bot && tool === 'move') {
+    if (!press.moved) {
+      keep();
+      if (!picked.has(press.bot)) select(squadOf(press.bot));
+      press.list = press.alt ? [press.bot] : [...picked];
+      press.from = [press.bot.x, press.bot.y];
+      press.start = press.list.map(b => [b.x, b.y, b.to && [...b.to]]);
+    }
+    const dx = x - press.from[0], dy = y - press.from[1];
+    press.list.forEach((b, i) => {
+      const [bx, by, to] = press.start[i];
+      b.x = round(bx + dx); b.y = round(by + dy);
+      if (to) b.to = [round(to[0] + dx), round(to[1] + dy)];
+    });
+    changed();
+  } else map.pan(e.movementX, e.movementY);
+  press.moved = true;
+});
+canvas.addEventListener('pointerup', e => {
+  brush = null;
+  const was = press; press = null;
+  if (!was) return;
+  if (was.button === 2) { if (!was.moved && was.bot) remove([was.bot]); else if (!was.moved && was.wall) removeBar(was.wall); return; }
+  if (was.button !== 0 || was.pan) return;
+  if (rubber) {
+    const [from, end] = rubber; rubber = null;
+    if (tool === 'block') return addBar({ a: from, b: end });
+    if (tool === 'patrol') { keep(); placeSquad('patrol', ...from, end); return changed(); }
+    tool = 'select';
+    if (!picked.size || affected().some(b => b.s === 'guard')) { note = 'Only individuals and patrol squads walk lines.'; return map.paint(); }
+    keep();
+    // the line starts where the bot stands; one drawn on empty ground takes the selection there first
+    const last = was.bot || [...picked].at(-1), dx = from[0] - last.x, dy = from[1] - last.y;
+    for (const b of affected()) { b.x = round(b.x + dx); b.y = round(b.y + dy); }
+    picked.delete(last); picked.add(last);
+    setEnd(...end);
+    return changed();
+  }
+  if (box) {
+    const found = bots.filter(b => { const [x, y] = map.toScreen([b.x, b.y]); return x >= box.x && x <= box.x + box.w && y >= box.y && y <= box.y + box.h; });
+    box = null;
+    return select(found.flatMap(squadOf), was.shift);
+  }
+  if (was.moved) return;
+  const [x, y] = at(e), bot = was.bot;
+  if (was.wall && tool !== 'line') { picked.clear(); bar = was.wall; note = ''; return map.paint(); }
+  if (tool === 'block') {
+    const across = acrossRoad(x, y);
+    if (across) return addBar(across);
+    note = 'Click on a road, or drag to draw a blockade.'; return map.paint();
+  }
+  if (tool === 'line') {
+    tool = 'select';
+    if (bot) return select(squadOf(bot));
+    keep(); setEnd(x, y); return changed();
+  }
+  if (bot) {
+    if (was.shift && picked.has(bot)) { squadOf(bot).forEach(b => picked.delete(b)); return map.paint(); }
+    return select(squadOf(bot), was.shift);
+  }
+  if (was.grip) return;
+  if (tool === 'select' || tool === 'move' || was.shift) { if (!was.shift) select([]); return; }
+  keep();
+  if (SQUADS[tool]) placeSquad(tool, x, y);
+  else { bots.push({ t: tool, x, y, r: 8 }); select([bots.at(-1)]); }
+  changed();
+});
+</script>
+</body>
+</html>

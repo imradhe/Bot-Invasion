@@ -1,7 +1,8 @@
 // The sun's cycle, shown by the reference's sky, plus a torch for the player after dark.
 import * as THREE from 'three';
 
-const DAY = 480; // seconds for a full day and night
+const MINUTE = 6; // real seconds to a minute on the campus clock: an hour takes six minutes
+const DAY = 1440 * MINUTE;
 
 export function createDayNight(scene, campus) {
   const torch = new THREE.PointLight('#ffe2b0', 0, 18, 1.4);
@@ -20,7 +21,7 @@ export function createDayNight(scene, campus) {
   // a real getter, so it always reads the current time
   return Object.defineProperty(clock, 'label', {
     get() {
-      const minutes = Math.floor(clock.time * 1440 / 10) * 10;
+      const minutes = Math.floor(clock.time * 1440 + 1e-6);
       return `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
     },
   });

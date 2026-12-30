@@ -1,19 +1,19 @@
 import * as THREE from 'three';
-import { BOUNDS, blocked, outside, floorAt, buildWorld, lineBlocked } from './world.js';
+import { BOUNDS, blocked, outside, floorAt, buildWorld, lineBlocked, label } from './world.js';
 import { makeActor } from './character.js';
-import { createCombat, WEAPONS } from './combat.js';
-import { createRescue } from './rescue.js';
-import { createLoot, ITEMS } from './loot.js';
-import { createMissions } from './missions.js';
+import { createCombat, BATON, SIGHT } from './combat.js';
 import { createDayNight } from './daynight.js';
-import { loadSave, writeSave, newGame, snapshot, restore } from './save.js';
 import { sound, unlockAudio, toggleMute } from './audio.js';
 import { nearestFree } from './nav.js';
-import { createHints } from './hints.js';
+import { roadKey } from './access.js';
+import { createStory } from './story.js';
+import { createCanteen } from './canteen.js';
+import { floorPlans } from './floors.js';
+import { createPrologue } from './prologue.js';
 
 const $ = id => document.getElementById(id);
 const M = window.MAP;
-const PLANNING = new URLSearchParams(location.search).has('plan'); // plan.html reads positions: never draw or save
+const PLANNING = new URLSearchParams(location.search).has('plan'); // plan.html reads positions: never draw
 const RADIUS = 0.4, WALK = 3, RUN = 6.5, ROLL = 10;
 
 const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
@@ -28,7 +28,7 @@ const campus = await buildWorld(renderer, scene, camera, (p, text) => {
   document.querySelector('#load-bar div').style.width = `${Math.round(p * 90)}%`;
   if (text) $('load-text').textContent = `${text}…`;
 });
-$('load-text').textContent = 'Hiding the loot and posting the guards…';
+$('load-text').textContent = 'Posting the patrols…';
 await new Promise(r => setTimeout(r, 30));
 const TH = campus.TH; // terrain height at a scene position
 function resize() {
@@ -36,7 +36,9 @@ function resize() {
   idle = 0;
   renderer.setPixelRatio(pr); renderer.setSize(innerWidth, innerHeight); campus.post.size(innerWidth, innerHeight, pr);
   camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+  cinema?.resize();
 }
+let cinema = null, newGame = false, landing = 0; // the prologue while it plays, and the fall that follows it
 let idle = 0; // frames drawn since the game was paused
 addEventListener('resize', resize); resize();
 // everything the game adds from here on moves: it is redrawn into shadows, and set on the terrain at render time
@@ -47,37 +49,63 @@ character.object.scale.set(0.88, 1, 0.88); // slimmer, to sit well beside the ca
 scene.add(character.object);
 
 // map position: x east, y north
-const player = { ...M.places.start, facing: Math.PI, speed: 0, stamina: 1, roll: 0, rx: 0, ry: 0, hp: 100, safe: 0, stride: 0, armour: 0, vx: 0, vy: 0, sneaking: false, h: 0, vy: 0, lift: 0, air: false, wx: 0, wy: 0, pace: 0, sprinting: false, shown: 0 };
+const player = { ...M.places.start, facing: Math.PI, speed: 0, stamina: 1, roll: 0, rx: 0, ry: 0, hp: 100, safe: 0, stride: 0, vx: 0, vy: 0, sneaking: false, h: 0, vy: 0, lift: 0, air: false, wx: 0, wy: 0, pace: 0, sprinting: false, shown: 0 };
 player.h = floorAt(player.x, player.y);
-const stats = { bins: 0, labs: 0, earned: 0, spent: 0, deaths: 0, walked: 0, played: 0 };
-const START = { x: player.x, y: player.y };
 let paused = false, firing = false;
+let drop = null; // the height being fallen to as you jump out of the window
 let aiming = false;
 
-let messageTimer;
-function say(text) {
-  $('message').textContent = text; clearTimeout(messageTimer);
-  messageTimer = setTimeout(() => $('message').textContent = '', 3000);
-}
-player.hit = (amount) => {
-  if (player.hp <= 0 || player.roll > 0 || player.h > 2.5) return; // nothing reaches you upstairs
-  const absorbed = Math.min(player.armour, amount * 0.7); // armour takes most of a hit while it lasts
-  player.armour -= absorbed;
-  player.hp = Math.max(0, player.hp - (amount - absorbed)); player.safe = 0; character.flash(); sound('hurt');
+player.hit = (amount, from) => {
+  if (player.hp <= 0 || player.roll > 0 || player.safe < 0 || Math.abs(player.h - (from?.h || 0)) > 1.8) return; // nothing reaches through a floor
+  player.hp = Math.max(0, player.hp - amount); player.safe = 0; character.flash(); sound('hurt');
   $('hurt').style.opacity = 0.7; setTimeout(() => $('hurt').style.opacity = 0, 120);
-  if (!player.hp) { firing = false; stats.deaths++; setTimeout(() => show('KNOCKED OUT', 'You lost half your money and parts. Pets that were not home yet are caged again.', 'Get back up'), 1200); }
+  if (!player.hp) { firing = false; setTimeout(() => show('KNOCKED OUT', 'You wake up back where you started.', 'Get back up'), 1200); }
 };
-function show(title, text, button) {
+const START = { x: 0, y: 0 };
+function message(text) {
+  $('message').textContent = text; clearTimeout(message.timer);
+  message.timer = setTimeout(() => $('message').textContent = '', 3000);
+}
+function show(title, text, button, bare) {
+  $('controls').hidden = !!bare;
   paused = true; firing = aiming = false; Object.keys(keys).forEach(k => keys[k] = false);
   document.exitPointerLock?.();
   $('title').textContent = title; $('text').textContent = text; $('go').textContent = button; $('menu').hidden = false;
 }
+const queue = []; // story cards still to be read
+let timeUp = false; // the first mission has run past 4 PM
+function showCards(cards) { // one already open: these wait their turn
+  if (!$('menu').hidden) return queue.push(...cards);
+  queue.push(...cards.slice(1)); show(cards[0].title, cards[0].text, cards[0].button, cards[0].bare);
+}
 $('go').onclick = () => {
   unlockAudio();
-  if (player.hp <= 0) { Object.assign(player, START, { hp: 100, stamina: 1, roll: 0, h: floorAt(START.x, START.y) }); missions.interrupt(); loot.penalty(); rescue.recapture(); combat.reset(); }
-  paused = false; $('menu').hidden = true; $('fresh').hidden = true; $('go').blur();
+  $('fresh').hidden = true;
+  if (newGame) { newGame = false; return playPrologue(); }
+  if ($('title').textContent === 'MISSION 1') story.begin();
+  if (queue.length) { const c = queue.shift(); $('go').blur(); return show(c.title, c.text, c.button, c.bare); }
+  if (timeUp) {
+    timeUp = false; story.retry(); clock.time = story.time / 24;
+    Object.assign(player, START, { hp: 100, stamina: 1, roll: 0, safe: -3, h: floorAt(START.x, START.y), shown: floorAt(START.x, START.y) });
+    combat.reset(); aim(); follow(0, true);
+  } else if (player.hp <= 0) {
+    const p = story.checkpoint, h = floorAt(p.x, p.y, p.h);
+    // a few seconds' grace, so you are not knocked out again while getting your bearings
+    Object.assign(player, p, { hp: 100, stamina: 1, roll: 0, safe: -3, h, shown: h }); combat.reset(); aim(); follow(0, true);
+  }
+  paused = false; $('menu').hidden = true; $('go').blur();
   lock();
 };
+function playPrologue() {
+  paused = true; $('menu').hidden = true; $('go').blur(); document.body.classList.add('watching');
+  cinema = createPrologue(renderer, () => {
+    cinema = null; document.body.classList.remove('watching');
+    // the fall continues into the game: down behind the mess, then the first mission
+    const h = floorAt(START.x, START.y);
+    Object.assign(player, START, { h: h + 1.6, shown: h + 1.6, lift: 0, air: true });
+    drop = h; landing = 0.9; paused = false; idle = 0; aim(); follow(0, true);
+  });
+}
 const view = { yaw: 0, pitch: 0.34, distance: 8 };
 // #x,y,yaw,distance in the address starts there (handy for checking places)
 const at = location.hash.slice(1).split(',').map(Number);
@@ -87,51 +115,63 @@ if (at.length >= 2 && at.every(Number.isFinite)) {
 }
 const keys = {};
 
-function equip(name) {
-  if (!combat.gun.owned.has(name)) return say(`Craft the ${WEAPONS[name].label.toLowerCase()} at the workbench first`);
-  if (combat.gun.weapon !== name) { combat.gun.weapon = name; combat.gun.reloading = 0; sound('reload'); }
-  character.hold(name);
+// ---------- the locator: the whole campus, every bot and the places that matter ----------
+const ground = M.boundary.flat();
+const edge = { x0: Math.min(...ground.map(p => p[0])) - 20, x1: Math.max(...ground.map(p => p[0])) + 20, y0: Math.min(...ground.map(p => p[1])) - 20, y1: Math.max(...ground.map(p => p[1])) + 20 };
+function drawMap() {
+  const c = $('locator-map'), w = edge.x1 - edge.x0, h = edge.y1 - edge.y0, g = c.getContext('2d');
+  const zoom = Math.min((innerWidth - 40) / w, (innerHeight - 90) / h); // screen pixels per metre
+  c.width = w * zoom; c.height = h * zoom;
+  g.drawImage(map, edge.x0 - BOUNDS[0], BOUNDS[3] - edge.y1, w, h, 0, 0, c.width, c.height);
+  const dot = (p, color, r) => { g.beginPath(); g.arc((p.x - edge.x0) * zoom, (edge.y1 - p.y) * zoom, r, 0, 7); g.fillStyle = color; g.fill(); g.strokeStyle = '#000'; g.stroke(); };
+  for (const b of combat.bots) if (b.state !== 'dead') dot(b, b.K.tint, b.kind === 'red' ? 5 : 3.5);
+  { // key places
+    g.font = 'bold 11px system-ui'; g.textAlign = 'center';
+    const taken = []; // boxes already written in, so names never sit on each other
+    for (const k of M.places.keyRooms || []) {
+      const p = { x: k.at[0], y: k.at[1] }, x = (p.x - edge.x0) * zoom, from = (edge.y1 - p.y) * zoom;
+      const half = g.measureText(k.name).width / 2 + 3;
+      const free = y => !taken.some(t => Math.abs(t.x - x) < t.half + half && Math.abs(t.y - y) < 13);
+      let y = from - 7;
+      for (let i = 1; !free(y) && i < 40; i++) y = from - 7 + (i % 2 ? -1 : 1) * Math.ceil(i / 2) * 13;
+      taken.push({ x, y, half });
+      g.strokeStyle = '#c77dff'; g.beginPath(); g.moveTo(x, from); g.lineTo(x, y); g.stroke();
+      dot(p, '#c77dff', 3);
+      g.lineWidth = 3; g.strokeStyle = '#000'; g.strokeText(k.name, x, y); g.fillStyle = '#fff'; g.fillText(k.name, x, y); g.lineWidth = 1;
+    }
+  }
+  const at = story.blip();
+  if (at) dot(at, '#ffd23f', 8);
+  dot(player, '#fff', 7);
 }
-function toggleBag(open = $('bag').hidden) {
-  $('bag').hidden = !open; paused = open; firing = aiming = false; Object.keys(keys).forEach(k => keys[k] = false);
-  if (!open) return lock();
-  document.exitPointerLock?.();
-  loot.render();
-  const gun = combat.gun, minutes = Math.floor(stats.played / 60);
-  const rows = [
-    ['Health', `${Math.ceil(player.hp)} / 100`], ['Armour', `${Math.ceil(player.armour)} / 100`], ['Money', `₹${loot.wallet.money}`],
-    ['Weapons', [...gun.owned].map(w => WEAPONS[w].mag ? `${WEAPONS[w].label} ${gun.ammo[w]}+${gun.reserve[w]}` : WEAPONS[w].label).join(', ')],
-    ...Object.entries(ITEMS).map(([k, v]) => [v.label, loot.bag[k]]),
-    ['Pets home', `${rescue.home} / ${rescue.pets.length}`], ['Bots destroyed', combat.destroyed], ['Times knocked out', stats.deaths],
-    ['Dustbins searched', stats.bins], ['Bags searched', stats.bags || 0], ['Labs searched', stats.labs], ['Money earned', `₹${stats.earned}`], ['Money spent', `₹${stats.spent}`],
-    ['Distance walked', `${(stats.walked / 1000).toFixed(2)} km`], ['Time played', `${minutes} min`],
-  ];
-  $('stats').innerHTML = rows.map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('');
+let locating = false;
+function openLocator() {
+  if (!story.locator) return message('You do not have the locator yet');
+  paused = true; firing = aiming = false; Object.keys(keys).forEach(k => keys[k] = false);
+  locating = true; document.exitPointerLock?.();
+  $('menu').hidden = true; $('locator').hidden = false;
+  drawMap();
 }
-$('bag-close').onclick = () => toggleBag(false);
-function use() {
-  if (rescue.actionable()?.ready) return rescue.interact();
-  const a = loot.actionable();
-  if (a?.menu) toggleBag(true); else a?.run?.();
+function closeLocator() {
+  $('locator').hidden = true; locating = false; paused = false; lock();
 }
+
 addEventListener('keydown', e => {
   if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault();
-  if (e.code === 'Tab' || e.code === 'KeyI') e.preventDefault();
-  if (!$('bag').hidden) { if (['Tab', 'KeyI', 'KeyF', 'Escape'].includes(e.code)) toggleBag(false); return; }
+  if (cinema) return e.code === 'Escape' ? cinema.skip() : undefined;
+  if (locating) return e.code === 'Escape' || e.code === 'KeyL' ? closeLocator() : undefined;
+  if (canteen.open && e.code === 'Escape') return canteen.close();
   if (e.code === 'KeyP' || e.code === 'Escape') return paused ? $('go').click() : show('Paused', '', 'Resume');
+  if (canteen.open) return canteen.key(e.code);
   if (paused || player.hp <= 0) return;
-  if (e.code === 'Digit1') equip('baton');
-  if (e.code === 'Digit2') equip('blaster');
-  if (e.code === 'Digit3') equip('scatter');
-  if (e.code === 'KeyI' || e.code === 'Tab') toggleBag(true);
-  if (e.code === 'KeyE' && !e.repeat) loot.eat();
-  if (e.code === 'KeyC') { player.sneaking = !player.sneaking; say(player.sneaking ? 'Sneaking' : 'Standing'); }
-  if (e.code === 'KeyG') loot.throwEmp({ x: player.x + Math.sin(view.yaw) * 8, y: player.y + Math.cos(view.yaw) * 8 });
-  if (e.code === 'KeyR') combat.reload();
-  if (e.code === 'KeyF' && !e.repeat) use();
+  if (story.reading) return ['KeyF', 'Enter', 'Space'].includes(e.code) && !e.repeat ? story.closeBook() : undefined;
+  if (e.code === 'KeyE' && !e.repeat) return canteen.enter();
+  if (e.code === 'KeyL') return openLocator();
+  if (e.code === 'KeyF' && !e.repeat) { story.interact(); if (paused) return; }
+  if (e.code === 'KeyC') { player.sneaking = !player.sneaking; message(player.sneaking ? 'Sneaking' : 'Standing'); }
   if (e.code === 'KeyV') view.distance = view.distance < 7 ? 8 : view.distance < 10 ? 12 : 5;
-  if (e.code === 'KeyM') say(toggleMute() ? 'Sound off' : 'Sound on');
-  if (e.code === 'Space' && !e.repeat && !player.air) { player.lift = 4.6; player.air = true; player.h += 0.05; }
+  if (e.code === 'KeyM') message(toggleMute() ? 'Sound off' : 'Sound on');
+  if (e.code === 'Space' && !e.repeat && !player.air && drop === null) { player.lift = 4.6; player.air = true; player.h += 0.05; }
   if (e.code === 'KeyQ' && !e.repeat && player.roll <= 0 && player.stamina > 0.25) {
     player.roll = 0.35; player.stamina -= 0.25;
     player.rx = Math.sin(player.facing); player.ry = -Math.cos(player.facing);
@@ -150,7 +190,7 @@ function lock() { if (!noLock && !locked()) canvas.requestPointerLock?.()?.catch
 document.addEventListener('pointerlockerror', refused);
 document.addEventListener('pointerlockchange', () => {
   if (locked()) everLocked = true;
-  else if (!paused && $('bag').hidden && player.hp > 0) show('Paused', '', 'Resume');
+  else if (!paused && player.hp > 0) show('Paused', '', 'Resume');
 });
 addEventListener('mousemove', e => {
   if (paused || !(locked() || (noLock && e.buttons))) return;
@@ -161,23 +201,18 @@ canvas.addEventListener('contextmenu', e => e.preventDefault());
 canvas.addEventListener('mousedown', e => {
   if (paused || player.hp <= 0) return;
   unlockAudio();
+  if (story.reading) return story.closeBook();
   if (!locked() && !noLock) return lock();
   if (e.button === 2) aiming = true;
-  if (e.button === 0) { face(); firing = true; combat.attack(); }
+  if (e.button === 0 && !combat.gun.armed) message('You have nothing to fight with yet');
+  else if (e.button === 0) { face(); firing = true; combat.attack(); }
 });
 addEventListener('mouseup', e => { if (e.button === 0) firing = false; if (e.button === 2) aiming = false; });
 // attacks go where the camera looks
 function face() { player.facing = Math.PI - view.yaw; }
-let wheelAt = 0;
-addEventListener('wheel', e => {
-  if (paused || Math.abs(e.deltaY) < 4 || performance.now() - wheelAt < 200) return;
-  wheelAt = performance.now();
-  const owned = Object.keys(WEAPONS).filter(w => combat.gun.owned.has(w));
-  if (owned.length > 1) equip(owned[(owned.indexOf(combat.gun.weapon) + Math.sign(e.deltaY) + owned.length) % owned.length]);
-}, { passive: true });
-
 // slide along walls as the reference's walker does, climbing steps and stairs
 function move(dx, dy) {
+  if (drop !== null) return; // no steering through walls on the way down
   const n = Math.ceil(Math.hypot(dx, dy) / 0.15) || 1;
   for (let i = 0; i < n; i++) {
     const q = { x: player.x + dx / n, z: -(player.y + dy / n) };
@@ -191,6 +226,11 @@ function move(dx, dy) {
 }
 // jumping and falling
 function gravity(dt) {
+  if (drop !== null) { // straight down to the ground, past any roof or upper floor
+    player.lift -= 13 * dt; player.h += player.lift * dt;
+    if (player.h <= drop) { player.h = drop; player.lift = 0; player.air = false; drop = null; }
+    return;
+  }
   const g = floorAt(player.x, player.y, player.h, 0.3);
   if (player.air || player.h > g + 0.04) {
     player.air = true; player.lift -= 13 * dt; player.h += player.lift * dt;
@@ -203,10 +243,9 @@ function update(dt) {
     character.pose('die', { once: true }); character.update(dt); combat.update(dt, false); return;
   }
   player.safe += dt;
-  // you only recover a little on your own; food does the rest
-  const floor = rescue.has('hamster') ? 55 : 30;
-  if (player.safe > 10 && player.hp < floor) player.hp = Math.min(floor, player.hp + 3 * dt);
-  stats.played += dt;
+  if (story.reading) { // bent over the register: nothing moves you, and nothing else is going on
+    character.pose('idle'); character.update(dt); story.update(dt); return;
+  }
   const side = !!(keys.KeyD || keys.ArrowRight) - !!(keys.KeyA || keys.ArrowLeft);
   const ahead = !!(keys.KeyW || keys.ArrowUp) - !!(keys.KeyS || keys.ArrowDown);
   // turn keyboard input into map directions, relative to where the camera looks
@@ -215,7 +254,7 @@ function update(dt) {
   const len = Math.hypot(dx, dy);
   const running = len > 0 && (keys.ShiftLeft || keys.ShiftRight) && player.stamina > 0;
   if (running) player.sneaking = false;
-  player.stamina = THREE.MathUtils.clamp(player.stamina + (running ? -0.16 : rescue.has('bunny') ? 0.3 : 0.16) * dt, 0, 1);
+  player.stamina = THREE.MathUtils.clamp(player.stamina + (running ? -0.16 : 0.16) * dt, 0, 1);
 
   const target = len ? (running ? RUN : player.sneaking ? 1.6 : WALK) : 0;
   // build up and shed speed instead of starting, stopping and turning on the spot
@@ -236,31 +275,26 @@ function update(dt) {
   // animate from the distance really covered, so walking into a wall does not keep striding
   player.vx = (player.x - before[0]) / dt; player.vy = (player.y - before[1]) / dt;
   const moved = Math.hypot(player.vx, player.vy);
-  stats.walked += moved * dt;
   gravity(dt);
   player.shown = player.air || Math.abs(player.h - player.shown) > 1.5 ? player.h : player.shown + (player.h - player.shown) * (1 - Math.exp(-dt * 12));
   character.object.position.set(player.x, 0.08, -player.y);
-  const gun = combat.gun, baton = gun.weapon === 'baton';
-  if (player.roll <= 0 && (firing || aiming || gun.aiming > 0 || gun.swing > 0)) face();
+  const gun = combat.gun;
+  if (player.roll <= 0 && (firing || aiming || gun.swing > 0)) face();
   character.object.rotation.y = player.facing;
   player.pace += (moved - player.pace) * (1 - Math.exp(-dt * 12));
   player.sprinting = player.pace > (player.sprinting ? 3.6 : 4.4); // two thresholds, so the gait does not flicker
   const gait = player.air ? 'jump' : player.roll > 0 || (player.sneaking && player.pace < 0.25) ? 'crouch' : player.sprinting ? 'sprint' : player.pace > 0.25 ? 'walk' : 'idle';
-  const armPose = player.roll > 0 ? null : gun.swing > 0 ? 'attack-melee-right'
-    : !baton && (gun.aiming > 0 || firing || aiming) ? 'holding-right-shoot' : !baton ? 'holding-right' : null;
+  const armPose = player.roll <= 0 && gun.swing > 0 ? 'attack-melee-right' : null;
   character.pose(gait, { speed: gait === 'walk' ? player.pace / 2.6 : gait === 'sprint' ? player.pace / 5.5 : 1, armPose });
   character.update(dt);
   if (moved > 0.5 && !player.air && !player.sneaking && player.roll <= 0 && (player.stride += moved * dt) > 1.3) { player.stride = 0; sound('step'); }
-  combat.sightRange = 26 - clock.night * 8; // bots see less after dark
+  combat.sightRange = SIGHT - clock.night * 6; // bots see less after dark
   combat.update(dt, firing);
-  loot.update(dt, rescue.has('dog'));
-  rescue.update(dt);
-  if (missions.update(dt) === 'won') {
-    save(); sound('clear');
-    show('The campus is safe!', `All four pets are home and the Overlord is scrap. You destroyed ${combat.destroyed} bots.`, 'Keep exploring');
-  }
-  if ((sinceSave += dt) > 5) save();
+  story.update(dt);
+  if (landing && drop === null && (landing -= dt) <= 0) { landing = 0; sound('step'); showCards([story.intro]); }
+  if (combat.gun.armed !== story.armed) arm();
 }
+function arm() { combat.gun.armed = story.armed; character.hold(story.armed ? 'bat' : null); }
 
 // third person: behind the player, pulled in by walls, low enough indoors to stay under the ceiling
 const eye = new THREE.Vector3(), look = new THREE.Vector3(), want = new THREE.Vector3(), spot = { x: 0, y: 0 };
@@ -294,6 +328,23 @@ function follow(dt, snap) {
   if (Math.abs(camera.fov - fov) > 0.1) { camera.fov = snap ? fov : THREE.MathUtils.damp(camera.fov, fov, 12, dt); camera.updateProjectionMatrix(); }
 }
 
+// turn the camera towards where you are headed, or the nearest direction to it that no wall is in the way of
+function aim() {
+  const at = story.goal(), want = at ? Math.atan2(at.x - player.x, at.y - player.y) : view.yaw;
+  look.set(player.x, TH(player.x, -player.y) + player.h + 1.45, -player.y);
+  let best = want, most = -1e9;
+  for (let i = 0; i < 16; i++) {
+    const off = (i % 2 ? 1 : -1) * Math.ceil(i / 2) * Math.PI / 8;
+    view.yaw = want + off;
+    // open ground behind you counts most: that is where the camera goes
+    let behind = 0;
+    while (behind < view.distance && !blocked(player.x - Math.sin(view.yaw) * (behind + 0.5), player.y - Math.cos(view.yaw) * (behind + 0.5), 0.3)) behind += 0.5;
+    const score = behind / view.distance + clearance(view.pitch, view.distance) - Math.abs(off) * 0.1;
+    if (score > most) { most = score; best = view.yaw; }
+  }
+  view.yaw = best; player.facing = Math.PI - best;
+}
+
 // ---------- drawing ----------
 // the game runs on a flat plane; lift what it added onto the terrain and floors just while drawing
 const lifted = [];
@@ -313,7 +364,8 @@ function render(dt) {
   campus.people.update(time, dt, walker.p, camera);
   for (const o of scene.children) if (o.userData.game && !o.isLight) {
     const mine = o === character.object;
-    let floor = mine ? player.shown : floorAt(o.position.x, -o.position.z);
+    const level = o.userData.level;
+    let floor = mine ? player.shown : floorAt(o.position.x, -o.position.z, level || 0, level ? 0.5 : 0.8);
     if (!mine) { const was = o.userData.floor; if (was !== undefined && Math.abs(floor - was) < 1.5) floor = was + (floor - was) * (1 - Math.exp(-dt * 12)); o.userData.floor = floor; }
     o.position.y += TH(o.position.x, o.position.z) + floor; const up = TH(o.position.x, o.position.z) + floor; lifted.push(o, o.position.y - up);
   }
@@ -338,6 +390,8 @@ const map = document.createElement('canvas'); map.width = X1 - X0; map.height = 
   g.fillStyle = '#3b86b8'; for (const w of M.water) { path([w]); g.fill(); }
   g.strokeStyle = '#2b2b2b'; g.lineWidth = 1.5; for (const w of M.walls) line(w.p);
   g.strokeStyle = '#ff4030'; g.lineWidth = 3; for (const r of M.boundary) line([...r, r[0]]);
+  for (const b of M.places.blockades || []) line([b.a, b.b]);
+  g.strokeStyle = '#a03a30'; for (const r of M.roads) if (M.places.access?.roads?.includes(roadKey(r))) { g.lineWidth = r.w; line(r.p); }
 }
 const RW = 240, RH = 170, mini = $('minimap').getContext('2d');
 function radar() {
@@ -348,26 +402,19 @@ function radar() {
   const dot = (p, color, r) => {
     mini.fillStyle = color; mini.strokeStyle = '#000'; mini.beginPath(); mini.arc(p.x - player.x, player.y - p.y, r, 0, 7); mini.fill(); mini.stroke();
   };
-  // places far away stay on the edge of the radar
-  const rim = p => { const k = Math.min(1, 58 / Math.hypot(p.x - player.x, p.y - player.y)); return { x: player.x + (p.x - player.x) * k, y: player.y + (p.y - player.y) * k }; };
   const letter = (p, text, color) => {
     mini.save(); mini.translate(p.x - player.x, player.y - p.y); mini.rotate(view.yaw);
     mini.fillStyle = color; mini.fillRect(-6, -6, 12, 12); mini.fillStyle = '#fff'; mini.font = 'bold 9px system-ui';
     mini.textAlign = 'center'; mini.textBaseline = 'middle'; mini.fillText(text, 0, 1); mini.restore();
   };
-  for (const c of loot.canteens) if (distance(c, player) < 80) letter(c, 'C', '#c0392b');
-  letter(rim(loot.bench), 'W', '#b5541f');
-  letter(rim(rescue.shelter), 'S', '#1f7a4c');
-  for (const c of combat.camps) if (!c.cleared) dot(rim(c), c.active ? '#ff3b30' : '#8b9096', c.active ? 5 : 3);
-  for (const p of rescue.pets) if (p.state === 'caged' && p.campAt.cleared) dot(rim(p), '#ffd23f', 5);
-  for (const p of rescue.followers()) dot(p, p.state === 'down' ? '#ffd23f' : '#7df9a0', 3);
-  // bots appear only once they are onto you (Miso the cat spots the others)
-  for (const b of combat.bots) {
-    if (b.state === 'dead' || b.kind === 'boss') continue;
-    const onto = ['alert', 'chase', 'windup'].includes(b.state);
-    if ((onto || rescue.has('cat')) && distance(b, player) < 50) dot(b, onto ? '#ff3b30' : '#c98', 2.5);
+  for (const c of canteens) if (distance(c, player) < 80) letter(c, 'C', '#c0392b');
+  // bots appear only once they are onto you, until you have the locator
+  for (const b of combat.bots) if (b.state !== 'dead' && (story.locator || ['alert', 'chase', 'windup'].includes(b.state)) && Math.abs(b.h - player.h) < 1.8 && distance(b, player) < 60) dot(b, b.K.tint, b.kind === 'red' ? 4 : 2.5);
+  const at = story.blip();
+  if (at) { // held to the edge of the radar when it is further off than the radar reaches
+    const k = Math.min(1, 55 / (distance(at, player) || 1));
+    dot({ x: player.x + (at.x - player.x) * k, y: player.y + (at.y - player.y) * k }, '#ffd23f', 4);
   }
-  if (combat.boss && combat.boss.state !== 'dead') dot(rim(combat.boss), '#c77dff', 7);
   mini.restore();
   mini.save(); mini.translate(RW / 2, RH / 2); mini.rotate(Math.PI - player.facing - view.yaw);
   mini.fillStyle = '#fff'; mini.strokeStyle = '#000';
@@ -380,75 +427,86 @@ const where = campus.locate({ plan: campus.plan, fl: campus.fl, places: campus.p
 let placeName = '';
 let hudTick = 0;
 function hud(now) {
+  $('radar').hidden = !story.locator; // no map until you have the locator
   radar();
+  story.marker($('way'), camera);
+  $('prompt').textContent = story.prompt() || canteen.prompt();
   $('health').style.width = `${player.hp}%`;
   $('health').style.background = player.hp > 60 ? '#53c653' : player.hp > 30 ? '#ffb020' : '#ff3b30';
   $('health-text').textContent = Math.ceil(player.hp);
-  $('armour-text').textContent = Math.ceil(player.armour);
-  $('armour').style.width = `${player.armour}%`;
   $('stamina').style.width = `${player.stamina * 100}%`;
   $('low').style.opacity = player.hp > 0 && player.hp < 30 ? 0.35 + Math.sin(now / 200) * 0.25 : 0;
   if (now - hudTick < 150) return;
   hudTick = now;
-  const gun = combat.gun, W = WEAPONS[gun.weapon];
   $('clock').textContent = clock.label;
-  $('money').textContent = `₹${String(loot.wallet.money).padStart(6, '0')}`;
-  $('weapon').textContent = W.label;
-  $('ammo').textContent = !W.mag ? '' : gun.reloading ? 'reloading…' : `${gun.ammo[gun.weapon]} / ${gun.reserve[gun.weapon]}`;
-  $('items').innerHTML = Object.entries(ITEMS).map(([k, v]) => `<div title="${v.label}" class="${loot.bag[k] ? '' : 'none'}">${v.icon}<b>${loot.bag[k]}</b></div>`).join('');
-  const boss = combat.boss, fighting = boss && boss.state !== 'dead' && boss.state !== 'patrol';
-  $('boss').hidden = !fighting;
-  if (fighting) $('boss-bar').style.width = `${Math.max(0, boss.hp / boss.K.hp * 100)}%`;
+  $('weapon').textContent = story.armed ? BATON.label : 'Unarmed';
   walker.p.set(player.x, player.h, -player.y); walker.yaw = player.facing + Math.PI;
   const here = where();
   inside = !!here.inside; placeName = here.n;
   $('place').textContent = here.inside && here.d ? `${here.n} · ${here.d}` : here.n;
-  const act = player.hp > 0 && (rescue.actionable() || loot.actionable());
-  $('prompt').textContent = act ? act.text : '';
-  const tip = hints.near();
-  $('hint').hidden = !tip;
-  if (tip) { $('hint-title').textContent = tip.title; $('hint-text').textContent = tip.text; }
 }
 
-const combat = createCombat(scene, player, say, bot => loot.drop(bot));
-const rescue = createRescue(scene, player, combat, say);
-combat.watch(rescue);
-const loot = createLoot(scene, player, combat, rescue.shelter, stats, say);
-const missions = createMissions({ combat, rescue, loot, player, say });
-const hints = createHints(scene, { combat, loot, rescue, player });
+const combat = createCombat(scene, player);
+const story = createStory({ scene, player, M, TH, message, showCards });
+combat.onDeath = story.drop;
+story.floorPlan(floorPlans({ floors: campus.fl, world: campus.w }, [{ key: 'vindhya', name: 'Vindhya', interior: true }])[1]);
+const canteens = M.places.canteens;
+const canteen = createCanteen({ canteens, player, story, message, clock: { get time() { return clock.time; } },
+  pause: () => { paused = true; firing = aiming = false; Object.keys(keys).forEach(k => keys[k] = false); document.exitPointerLock?.(); },
+  resume: () => { paused = false; lock(); } });
+for (const c of canteens) {
+  const sign = label(c.n, '#8c2f23dd', 110), post = new THREE.Group();
+  sign.position.y = 4.4; post.add(sign); post.position.set(c.x, 0, -c.y); scene.add(post);
+}
 const clock = createDayNight(scene, campus);
-loot.clock = clock; // canteen menus change through the day
-const game = { player, clock, combat, rescue, loot, missions, stats };
-const saved = loadSave();
-if (saved) restore(saved, game);
-// the map may have been edited since the game was saved
-if (outside(player.x, player.y, RADIUS)) Object.assign(player, nearestFree(START.x, START.y, 1));
-player.h = player.shown = floorAt(player.x, player.y, player.h);
-combat.reset(); // patrols, plus the camps that are open
-missions.refresh();
-let sinceSave = 0;
-function save() { sinceSave = 0; if (!PLANNING && player.hp > 0) writeSave(snapshot(game)); }
-addEventListener('pagehide', save);
-addEventListener('visibilitychange', () => document.hidden && save());
-equip(saved?.weapon || 'baton');
+// begin somewhere no patrol can see: the usual start, or the nearest open spot well away from every beat
+const quiet = p => combat.squads.every(q => q.points.every(o => distance(o, p) > 30));
+const fine = p => quiet(p) && !blocked(p.x, p.y, 0.6);
+const base = story.start;
+let start = base;
+for (let d = 3; !fine(start) && d < 200; d += 3) for (let a = 0; a < 6.28 && !fine(start); a += 0.3) {
+  const p = { x: base.x + Math.cos(a) * d, y: base.y + Math.sin(a) * d };
+  if (!outside(p.x, p.y, 0.6) && !blocked(p.x, p.y, 0.6) && !campus.solidAt(p.x, p.y) && quiet(p)) start = p;
+}
+Object.assign(START, start);
+const pinned = at.length >= 2 && at.every(Number.isFinite);
+if (!pinned) Object.assign(player, story.saved ? story.checkpoint : START);
+player.h = player.shown = floorAt(player.x, player.y, pinned || !story.saved ? 0 : story.checkpoint.h);
+combat.reset();
+arm();
+story.refresh();
+clock.time = story.time / 24; // the story opens at 2 PM, or where you left it
+if (!pinned) aim();
 clock.update(0, player);
 follow(0, true);
 $('loading').remove();
 document.body.classList.remove('loading');
 document.title = M.places.title;
-show(M.places.title, M.places.intro, saved ? 'Continue' : 'Play');
-$('fresh').hidden = !saved;
-$('fresh').onclick = () => { if (confirm('Erase your saved progress and start again?')) newGame(); };
+if (story.saved) {
+  show(M.places.title, 'Your progress is saved.', 'Continue');
+  $('fresh').hidden = false;
+} else {
+  show(M.places.title, 'Bots have taken over the campus.', 'Play');
+  newGame = true;
+}
+$('fresh').onclick = () => confirm('Start again from the prologue? Your saved progress will be lost.') && story.restart();
 const FRAME = 1000 / 60;
 let last = performance.now();
 if (!PLANNING) renderer.setAnimationLoop(now => {
   if (document.hidden || now - last < FRAME - 2) return;
+  if (cinema) { cinema.update(Math.min(0.05, (now - last) / 1000)); last = now; return; }
   if (!paused) idle = 0; else if (++idle > 30) { last = now; return; }
   const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000)); last = now;
-  if (!paused) { update(dt); clock.update(dt, player); }
+  if (!paused) {
+    update(dt); clock.update(dt, player);
+    if (player.hp > 0 && drop === null && !story.reading && story.tick(clock.time * 24)) {
+      timeUp = true; show('TIME’S UP', 'It is 4 PM, and you still do not have the locator.', 'Try again', true);
+    }
+  }
   follow(dt);
+  story.film(paused ? 0 : dt, camera, character.object);
   hud(now);
   render(dt);
 });
 // handle for checking the game from the browser console
-window.game = { ...game, view, camera, hints, locate: (x, y) => { walker.p.set(x, floorAt(x, y), -y); return where().n; } };
+window.game = { get cinema() { return cinema; }, player, clock, combat, story, view, camera, locate: (x, y) => { walker.p.set(x, floorAt(x, y), -y); return where().n; } };

@@ -1,4 +1,4 @@
-"""Serves the game locally and lets editor.html save map.js.  Usage: python3 tools/editor_server.py"""
+"""Serves the game locally and lets the editor pages save map.js.  Usage: python3 tools/editor_server.py"""
 import functools, json, os, time
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
@@ -22,7 +22,7 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_error(403)
         try:
             data = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-            assert set(data) == KEYS
+            assert set(data) - {'bots'} == KEYS  # bots: the markers placed in bots.html
         except (ValueError, TypeError, AssertionError):
             return self.send_error(400, 'Not a map')
         target = os.path.join(ROOT, 'map.js')
@@ -35,5 +35,5 @@ class Handler(SimpleHTTPRequestHandler):
         self.end_headers()
 
 
-print(f'Game:  http://127.0.0.1:{PORT}/\nWalls: http://127.0.0.1:{PORT}/walls.html\nPlan:  http://127.0.0.1:{PORT}/plan.html\nEditor: http://127.0.0.1:{PORT}/editor.html')
+print(f'Game:  http://127.0.0.1:{PORT}/\nWalls: http://127.0.0.1:{PORT}/walls.html\nPlan:  http://127.0.0.1:{PORT}/plan.html\nEditor: http://127.0.0.1:{PORT}/editor.html\nBots: http://127.0.0.1:{PORT}/bots.html')
 ThreadingHTTPServer(('127.0.0.1', PORT), functools.partial(Handler, directory=ROOT)).serve_forever()
