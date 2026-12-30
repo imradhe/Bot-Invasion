@@ -12,6 +12,8 @@ export function createCanteen({ canteens, player, story, message, clock, pause, 
   const gone = item => at.once && story.sold(`${at.n}: ${item.name}`); // a one-time counter has one of each
   // what is on the counter at this hour
   const menu = c => c.menu || c.hours?.find(h => clock.time * 24 >= h.from && clock.time * 24 < h.to)?.menu || [];
+  const time = h => `${Math.floor(h) % 12 || 12}:${String(Math.round(h % 1 * 60)).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;
+  const timings = c => c.hours.map(h => `${time(h.from)} – ${time(h.to)}`).join('\n');
   function draw() {
     const items = menu(at);
     panel.querySelector('h2').textContent = at.n;
@@ -24,7 +26,7 @@ export function createCanteen({ canteens, player, story, message, clock, pause, 
       row.append(button);
       return row;
     }));
-    if (!items.length) panel.querySelector('p').textContent = 'Closed at this hour.';
+    if (!items.length) panel.querySelector('p').textContent = at.hours ? `Closed. Open:\n${timings(at)}` : 'Closed at this hour.';
   }
   function buy(i) {
     const item = at && menu(at)[i];

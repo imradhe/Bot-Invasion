@@ -14,6 +14,7 @@ import { nearestFree } from './nav.js';
 import { roadKey } from './access.js';
 import { createStory } from './story.js';
 import { createCanteen } from './canteen.js';
+import { ACTIONS, canon, reserved, keyName, keyText, boundTo, bind, resetKeys } from './keys.js';
 import { floorPlans } from './floors.js';
 import { createPrologue } from './prologue.js';
 
@@ -101,33 +102,116 @@ function show(title, text, button, bare, award) {
   cctv.close(false); locator.stop();
   $('menu').classList.toggle('award', !!award); document.body.classList.toggle('watching', !!award);
   if (award) { locator.award(award); $('menu').dataset.tag = award === 'locator' ? '★ ACHIEVEMENT UNLOCKED' : '★ FIRST FIND'; }
-  panel.offer(!bare);
+  // the title and pause screens have a menu; the story's cards only their one button
+  $('menu').classList.toggle('bare', !!bare);
+  $('b-brief').hidden = $('b-saves').hidden = $('fresh').hidden = newGame; // nothing to tell before the prologue
   paused = true; firing = aiming = false; Object.keys(keys).forEach(k => keys[k] = false);
   document.exitPointerLock?.();
-  $('title').textContent = title; $('text').textContent = text; $('go').textContent = button; $('menu').hidden = false;
+  $('title').textContent = heading = title; $('text').textContent = keyText(text); $('go').textContent = button; menuPage(null); $('menu').hidden = false; select($('go'));
 }
 const queue = []; // story cards still to be read
-let timeUp = false; // the first mission has run past 4 PM
+// the pause menu's pages: the list of buttons, or one page with a way back
+const PAGES = { brief: 'Game brief', saves: 'Saved checkpoints', controls: 'Controls', settings: 'Settings' };
+let heading = '';
+function menuPage(page) {
+  for (const id in PAGES) $(id).hidden = id !== page;
+  $('list').hidden = !!page; $('back').hidden = !page; $('text').hidden = !!page;
+  $('title').textContent = page ? PAGES[page] : heading;
+  waiting = null;
+}
+// the menu by keyboard: up and down move the highlight, Enter presses it, Esc goes back
+const choices = () => [...$('menu').querySelectorAll('button, input')].filter(el => el.offsetParent !== null || el.type === 'radio' && el.checked && !$('settings').hidden)
+  .filter(el => el.type !== 'radio' || el.checked);
+let picked = null;
+function select(el) {
+  picked?.classList.remove('sel'); picked = el; if (!el) return;
+  el.classList.add('sel'); el.scrollIntoView?.({ block: 'nearest' });
+  if (el.tagName === 'INPUT') el.focus(); else document.activeElement?.blur?.(); // sliders take left and right themselves
+}
+function menuKey(e) {
+  const code = canon(e.code);
+  if (e.code === 'Escape' || e.code === 'KeyP') {
+    if (!$('back').hidden) { menuPage(null); select($('go')); } else if (heading === 'Paused' || $('menu').classList.contains('bare')) $('go').click();
+    return;
+  }
+  const move = e.code === 'ArrowUp' || code === 'KeyW' ? -1 : e.code === 'ArrowDown' || code === 'KeyS' || e.code === 'Tab' ? 1 : 0;
+  if (move) {
+    e.preventDefault();
+    const all = choices(), i = all.indexOf(picked);
+    return select(all[i < 0 ? 0 : (i + move + all.length) % all.length]);
+  }
+  if ((e.code === 'Enter' || e.code === 'NumpadEnter') && !e.repeat) {
+    e.preventDefault();
+    if (!choices().includes(picked)) return select(choices()[0]);
+    picked.click();
+    if (!$('menu').hidden && !choices().includes(picked)) select($('back').hidden ? $('go') : choices()[0]);
+  }
+}
+$('menu').addEventListener('mouseover', e => { const el = e.target.closest('button'); if (el) select(el); });
+// the controls page: click an action (or Enter), then press its new key
+let waiting = null;
+function listKeys() {
+  $('binds').replaceChildren(...ACTIONS.map(([action, label]) => {
+    const b = document.createElement('button'), name = document.createElement('span'), key = document.createElement('kbd');
+    b.dataset.action = action; name.textContent = label; key.textContent = waiting === action ? 'Press a key…' : keyName(boundTo(action));
+    b.append(name, key);
+    b.onclick = () => { waiting = action; listKeys(); };
+    return b;
+  }));
+  if (picked?.dataset.action) select($('binds').querySelector(`[data-action="${picked.dataset.action}"]`));
+}
+function rekey() { // the key names written into the page itself
+  for (const el of document.querySelectorAll('[data-keys]')) el.textContent = keyText(el.dataset.keys);
+}
+function takeKey(code) {
+  if (code !== 'Escape') { if (reserved(code)) return message('That key works the menus. Try another.'); bind(waiting, code); rekey(); }
+  waiting = null; listKeys();
+}
+$('reset-keys').onclick = () => { resetKeys(); rekey(); listKeys(); };
+listKeys(); rekey();
+for (const id in PAGES) $(`b-${id}`).onclick = () => { if (id === 'saves') listSaves(); if (id === 'brief') writeBrief(); menuPage(id); if (id === 'controls') listKeys(); select(choices()[0]); };
+function writeBrief() {
+  const { now, how, done, rules } = story.brief;
+  const list = (id, lines) => $(id).replaceChildren(...lines.map(text => Object.assign(document.createElement('li'), { textContent: keyText(text) })));
+  $('now').textContent = now; $('how').textContent = keyText(how);
+  list('done', done); $('done-part').hidden = !done.length; list('rules', rules);
+}
+$('back').onclick = () => { menuPage(null); select($('go')); };
+function listSaves() {
+  const clockText = t => `${Math.floor(t)}:${String(Math.floor(t % 1 * 60)).padStart(2, '0')}`;
+  $('saves').replaceChildren(...story.checkpoints.map((c, i) => {
+    const b = document.createElement('button'), name = document.createElement('b'), about = document.createElement('span');
+    name.textContent = c.label; about.textContent = `${clockText(c.time)} · health ${c.hp}`;
+    b.append(name, about);
+    b.onclick = () => {
+      if (!confirm(`Go back to “${c.label}”? Anything after it will be lost.`)) return;
+      story.load(i); queue.length = 0; toCheckpoint();
+      heading = 'Paused'; $('go').click();
+    };
+    return b;
+  }).reverse());
+}
+let timeUp = false; // it is past 3 PM and you have no locator
 function showCards(cards) { // one already open: these wait their turn
   if (!$('menu').hidden) return queue.push(...cards);
   queue.push(...cards.slice(1)); show(cards[0].title, cards[0].text, cards[0].button, cards[0].bare, cards[0].award);
 }
+function toCheckpoint() {
+  story.restore(); clock.time = story.time / 24;
+  const p = story.checkpoint, h = floorAt(p.x, p.y, p.h);
+  // a few seconds' grace, so you are not knocked out again while getting your bearings
+  Object.assign(player, p, { stamina: 1, roll: 0, safe: -3, h, shown: h }); combat.reset(); aim(); follow(0, true);
+}
 $('go').onclick = () => {
   unlockAudio();
-  $('fresh').hidden = true;
   if (newGame) { newGame = false; return playPrologue(); }
-  if ($('title').textContent === 'MISSION 1') story.begin();
+  if (heading === 'MISSION 1') story.begin();
   if (queue.length) { const c = queue.shift(); $('go').blur(); return show(c.title, c.text, c.button, c.bare, c.award); }
   if (timeUp) {
     timeUp = false; story.retry(); clock.time = story.time / 24;
-    Object.assign(player, START, { hp: 100, stamina: 1, roll: 0, safe: -3, h: floorAt(START.x, START.y), shown: floorAt(START.x, START.y) });
+    Object.assign(player, START, { hp: story.checkpoint.hp, stamina: 1, roll: 0, safe: -3, h: floorAt(START.x, START.y), shown: floorAt(START.x, START.y) });
     combat.reset(); aim(); follow(0, true);
-  } else if (player.hp <= 0) {
-    story.restore(); clock.time = story.time / 24;
-    const p = story.checkpoint, h = floorAt(p.x, p.y, p.h);
-    // a few seconds' grace, so you are not knocked out again while getting your bearings
-    Object.assign(player, p, { stamina: 1, roll: 0, safe: -3, h, shown: h }); combat.reset(); aim(); follow(0, true);
-  }
+  } else if (player.hp <= 0) toCheckpoint();
   locator.stop(); document.body.classList.remove('watching');
   paused = false; $('menu').hidden = true; $('go').blur();
   lock();
@@ -225,34 +309,37 @@ function closeLocator() {
 }
 
 addEventListener('keydown', e => {
+  if (waiting) { e.preventDefault(); return takeKey(e.code); }
   if ((e.code.startsWith('Arrow') || e.code === 'Space') && !e.target.matches?.('input')) e.preventDefault();
   if (cinema) return e.code === 'Escape' ? cinema.skip() : undefined;
+  if (!$('menu').hidden) return menuKey(e);
+  const code = canon(e.code);
   if (locator.busy) return e.code === 'Escape' ? (locator.stop(), closeLocator()) : undefined;
   const step = ['Equal', 'NumpadAdd'].includes(e.code) ? 1.25 : ['Minus', 'NumpadSubtract'].includes(e.code) ? 0.8 : 0;
-  if (locating) return step ? zoomMap(step) : e.code === 'Escape' || e.code === 'KeyL' ? closeLocator() : undefined;
+  if (locating) return step ? zoomMap(step) : e.code === 'Escape' || code === 'KeyL' ? closeLocator() : undefined;
   if (canteen.open && e.code === 'Escape') return canteen.close();
-  if (cctv.open) return cctv.key(e.code);
-  if (e.code === 'KeyP' || e.code === 'Escape') return paused ? $('go').click() : show('Paused', '', 'Resume');
-  if (canteen.open) return canteen.key(e.code);
+  if (cctv.open) return cctv.key(e.code); // the cameras keep their own keys
+  if (e.code === 'KeyP' || e.code === 'Escape') return !paused ? show('Paused', '', 'Resume') : $('go').click();
+  if (canteen.open) return canteen.key(code);
   if (paused || player.hp <= 0) return;
-  if (story.reading) return ['KeyF', 'Enter', 'Space'].includes(e.code) && !e.repeat ? story.closeBook() : undefined;
-  if (e.code === 'KeyE' && !e.repeat) return canteen.enter();
-  if (e.code === 'KeyL') return openLocator();
-  if (e.code === 'KeyF' && !e.repeat) {
+  if (story.reading) return ['KeyF', 'Enter', 'Space'].includes(code) && !e.repeat ? story.closeBook() : undefined;
+  if (code === 'KeyE' && !e.repeat) return canteen.prompt().includes('Bakul Mess') && story.needsCard() ? undefined : canteen.enter();
+  if (code === 'KeyL') return openLocator();
+  if (code === 'KeyF' && !e.repeat) {
     if (cctv.near()) return openCCTV();
     if (story.prompt()) { story.interact(); if (paused) return; } else doors.use(player);
   }
-  if (e.code === 'KeyC') { player.sneaking = !player.sneaking; message(player.sneaking ? 'Sneaking' : 'Standing'); }
-  if (e.code === 'KeyV') view.distance = view.distance < 7 ? 8 : view.distance < 10 ? 12 : 5;
-  if (e.code === 'KeyM') { settings.effects = !settings.effects; setLevel(); panel.show(); message(settings.effects ? 'Sound on' : 'Sound off'); }
-  if (e.code === 'Space' && !e.repeat && !player.air && drop === null) { player.lift = 4.6; player.air = true; player.h += 0.05; }
-  if (e.code === 'KeyQ' && !e.repeat && player.roll <= 0 && player.stamina > 0.25) {
+  if (code === 'KeyC') { player.sneaking = !player.sneaking; message(player.sneaking ? 'Sneaking' : 'Standing'); }
+  if (code === 'KeyV') view.distance = view.distance < 7 ? 8 : view.distance < 10 ? 12 : 5;
+  if (code === 'KeyM') { settings.effects = !settings.effects; setLevel(); panel.show(); message(settings.effects ? 'Sound on' : 'Sound off'); }
+  if (code === 'Space' && !e.repeat && !player.air && drop === null) { player.lift = 4.6; player.air = true; player.h += 0.05; }
+  if (code === 'KeyQ' && !e.repeat && player.roll <= 0 && player.stamina > 0.25) {
     player.roll = 0.35; player.stamina -= 0.25;
     player.rx = Math.sin(player.facing); player.ry = -Math.cos(player.facing);
   }
-  keys[e.code] = true;
+  keys[code] = true;
 });
-addEventListener('keyup', e => keys[e.code] = false);
+addEventListener('keyup', e => keys[canon(e.code)] = false);
 addEventListener('blur', () => { firing = aiming = false; Object.keys(keys).forEach(k => keys[k] = false); });
 
 // ---------- mouse look: the pointer is captured while playing, Esc lets it go and pauses ----------
@@ -516,7 +603,7 @@ function hud(now) {
   $('radar').hidden = !story.locator; // no map until you have the locator
   radar();
   story.marker($('way'), camera);
-  $('prompt').textContent = story.prompt() || (cctv.near() ? 'F · Watch the cameras' : '') || canteen.prompt() || doors.prompt(player);
+  $('prompt').textContent = keyText(story.prompt() || (cctv.near() ? 'F · Watch the cameras' : '') || canteen.prompt() || doors.prompt(player));
   $('health').style.width = `${player.hp}%`;
   $('health').style.background = player.hp > 60 ? '#53c653' : player.hp > 30 ? '#ffb020' : '#ff3b30';
   $('health-text').textContent = Math.ceil(player.hp);
@@ -577,11 +664,12 @@ for (let d = 3; !fine(start) && d < 200; d += 3) for (let a = 0; a < 6.28 && !fi
 Object.assign(START, start);
 const pinned = at.length >= 2 && at.every(Number.isFinite);
 if (!pinned) Object.assign(player, story.saved ? story.checkpoint : START);
+if (!story.saved) player.hp = story.checkpoint.hp; // hurt from the window
 player.h = player.shown = floorAt(player.x, player.y, pinned || !story.saved ? 0 : story.checkpoint.h);
 combat.reset();
 arm();
 story.refresh();
-clock.time = story.time / 24; // the story opens at 2 PM, or where you left it
+clock.time = story.time / 24; // the story opens at 1 PM, or where you left it
 if (!pinned) aim();
 clock.update(0, player);
 follow(0, true);
@@ -590,10 +678,9 @@ document.body.classList.remove('loading');
 document.title = M.places.title;
 if (story.saved) {
   show(M.places.title, 'Your progress is saved.', 'Continue');
-  $('fresh').hidden = false;
 } else {
-  show(M.places.title, 'Bots have taken over the campus.', 'Play');
   newGame = true;
+  show(M.places.title, 'Bots have taken over the campus.', 'Play');
 }
 $('fresh').onclick = () => confirm('Start again from the prologue? Your saved progress will be lost.') && story.restart();
 const FRAME = 1000 / 60;
@@ -607,7 +694,7 @@ if (!PLANNING) renderer.setAnimationLoop(now => {
   if (!paused) {
     update(dt); clock.update(dt, player); doors.update(dt, combat.bots);
     if (player.hp > 0 && drop === null && !story.reading && story.tick(clock.time * 24)) {
-      timeUp = true; show('TIME’S UP', 'It is 4 PM, and you still do not have the locator.', 'Try again', true);
+      timeUp = true; show('TIME’S UP', 'It is 3 PM, and you still do not have the locator.', 'Try again', true);
     }
   }
   follow(dt);

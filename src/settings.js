@@ -28,12 +28,6 @@ export function settingsPanel(changed) {
     try { localStorage.setItem(KEY, JSON.stringify(settings)); } catch { /* kept for this visit only */ }
     show(); changed(k);
   });
-  const open = yes => { $('settings').hidden = !yes; $('controls').hidden = yes; $('tune').textContent = yes ? 'Controls' : 'Settings'; };
-  $('tune').onclick = () => open($('settings').hidden);
   show();
-  return {
-    show,
-    /** The pause screen offers settings; the story's cards do not. */
-    offer(yes) { open(false); $('controls').hidden = !yes; $('tune').hidden = !yes; },
-  };
+  return { show };
 }
