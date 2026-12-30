@@ -4,7 +4,6 @@ import * as THREE from 'three';
 import { makeActor } from './character.js';
 import { botSkins, standingBot } from './botbody.js';
 import { MODELS } from './site.js';
-import { SHAFT, ARMOURY } from './plant.js';
 
 // lit from within as well, so that nothing is murky under the roof or at night
 const lit = (color, extra) => new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.28, roughness: 0.6, ...extra });
@@ -48,7 +47,7 @@ function board(lines, width, height, color) {
 
 /** `stored(kind)` is told of each bot that reaches the warehouse. `next(building)` is asked which kind to begin,
  *  given how many of each are already being built: null if the warehouse will have no place for another. */
-export function createAssembly(group, stored, next) {
+export function createAssembly(group, stored, next, send) {
   const add = (geometry, material, x = 0, y = 0, z = 0, to = group) => {
     const m = new THREE.Mesh(geometry, material); m.position.set(x, y, z); to.add(m); return m;
   };
@@ -111,11 +110,6 @@ export function createAssembly(group, stored, next) {
     return { g, parts, gun, skins, done, kind, grip: GRIP * size / 1.5 };
   }
 
-  // a gun on its way down from the armoury: down the shaft, then across to the bot waiting for it
-  const delivery = new THREE.Group(); group.add(delivery);
-  const inFlight = add(GUN.clone().center(), botSkins(MODELS.blue.tint), 0, 0, 0, delivery); inFlight.scale.setScalar(MODELS.blue.size / 0.845);
-  add(new THREE.TorusGeometry(0.34, 0.025, 6, 28).rotateX(Math.PI / 2), glow('#53e0ff'), 0, 0, 0, delivery);
-
   // ---------- the arm that lifts finished bots off and stands them on the floor ----------
   box(1.1, 0.3, 1.1, DARK, BASE[0], 0.15, BASE[1]);
   add(new THREE.CylinderGeometry(0.28, 0.4, SHOULDER, 14), FRAME, BASE[0], SHOULDER / 2, BASE[1]);
@@ -174,6 +168,12 @@ export function createAssembly(group, stored, next) {
       }
     }
     const running = moving && bots.some(b => b.state === 'line'); // an empty belt stands still
+    if (moving && !was) // as the belt starts, send down what the next stations will need
+      for (const b of bots) {
+        if (b.state !== 'line') continue;
+        const n = Math.round((b.s - FIRST) / GAP) + 1, part = n === 1 ? 'shell' : n === 2 && b.kind === 'blue' ? 'gun' : null;
+        if (part) { const at = along(stations[n].s); send(part, at.x, at.z, MOVE + WORK / 2); }
+      }
     if (!moving && was) { // it stops: everything square under its station, and the arm takes the one at the end
       for (const b of bots) if (b.state === 'line') b.s = FIRST + GAP * Math.round((b.s - FIRST) / GAP);
       lifting = bots.find(b => b.state === 'line' && b.s > END - 0.1) || null;
@@ -231,13 +231,6 @@ export function createAssembly(group, stored, next) {
         if (m.visible) m.position.set((Math.random() - 0.5) * 0.9, BELT + 0.3 + Math.random() * 0.9, (Math.random() - 0.5) * 0.7);
       }
     });
-    const wanted = working && bots.some(b => b.state === 'line' && b.kind === 'blue' && Math.abs(b.s - stations[2].s) < 0.4), k = (t - MOVE) / (WORK / 2);
-    delivery.visible = wanted && k < 1;
-    if (delivery.visible) {
-      const down = Math.min(1, k / 0.7), over = Math.max(0, (k - 0.7) / 0.3), end = along(stations[2].s);
-      delivery.position.set(SHAFT.x + (end.x - SHAFT.x) * over, ARMOURY + 1 + (2.3 - ARMOURY - 1) * down - over * 0.9, SHAFT.z + (end.z - SHAFT.z) * over);
-      delivery.rotation.y = clock * 6;
-    }
     if (running) for (const r of rollers) r.rotation.x += run / 0.06;
   }
   update(0);

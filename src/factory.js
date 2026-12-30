@@ -27,7 +27,7 @@ export function createFactory({ scene, campus, TH }) {
     return best;
   };
   store.update(0, stock);
-  const plant = createPlant(group, w, d), line = createAssembly(group, stored, next);
+  const plant = createPlant(group, w, d), line = createAssembly(group, stored, next, plant.send);
   // from the warehouse door, round the north end of the works, to the gate where the roads begin
   const DOOR = [{ x: STORE.x - STORE.w / 2 - 0.5, y: STORE.door }, { x: -247.5, y: STORE.door }, { x: -247.5, y: -6.5 }, { x: GATE.x - 0.8, y: -6.5 }, { x: GATE.x, y: GATE.y }];
   group.position.set(SITE.x, FLOOR, -SITE.y);
@@ -127,6 +127,7 @@ export function createFactory({ scene, campus, TH }) {
       const far = Math.hypot(p.x - SITE.x, p.y - SITE.y);
       if (far < 180) plant.update(dt);
       line.update(dt); // watched or not: the warehouse is filled by what comes off it
+      plant.make(dt); // and the stands upstairs are filled again
       store.update(dt, stock);
       // the armoury's lasers: to touch them, or be among them, is the end of you
       const x = p.x - SITE.x, z = SITE.y - p.y;

@@ -6,7 +6,7 @@ import { makeActor } from './character.js';
 import { sound, rolling } from './audio.js';
 
 export const BATON = { label: 'Cricket bat', damage: 24, cooldown: 0.45, range: 2.3 };
-const REBUILD = 5; // seconds from a road squad being wiped out to its replacement leaving the factory
+const REBUILD = 5; // seconds from a loss on the roads to the convoy that makes it good leaving the warehouse
 const KINDS = {
   yellow: { hp: 46,  speed: 5.4, walk: 1.8, height: 1.15, tint: '#ffd21f', damage: 10, reach: 1.6, windup: 0.28, rest: 0.6 },
   blue:   { hp: 72,  speed: 3.8, walk: 1.8, height: 1.45, tint: '#2f7bff', damage: 10, reach: 18,  windup: 0.55, rest: 1.0 },
@@ -216,6 +216,25 @@ export function createCombat(scene, player) {
     bolts.push({ x, y, h, vx: Math.sin(angle) * speed, vy: -Math.cos(angle) * speed, life, damage, m });
   }
 
+  // ---------- the red giants' ground slam: a ring of force runs out along the floor, and only a jump clears it ----------
+  const SLAM = { from: 6.5, windup: 1.0, every: 7, speed: 9, to: 8, damage: 30 };
+  const waveGeo = new THREE.CylinderGeometry(1, 1, 0.45, 56, 1, true), waves = [];
+  function shock(x, y, h) {
+    const m = new THREE.Mesh(waveGeo, new THREE.MeshBasicMaterial({ color: '#ff5a2a', transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }));
+    m.position.set(x, 0.3, -y); m.userData.level = h; scene.add(m);
+    waves.push({ x, y, h, r: 0.6, hit: false, m });
+    burst(x, y, 0.3, '#ffb060', 22, 6, h); sound('destroy');
+  }
+  function spread(dt) {
+    for (let i = waves.length - 1; i >= 0; i--) {
+      const w = waves[i];
+      w.r += SLAM.speed * dt;
+      w.m.scale.set(w.r, 1, w.r); w.m.material.opacity = 0.85 * (1 - w.r / SLAM.to / 1.2);
+      if (!w.hit && !player.air && Math.abs(w.h - (player.h || 0)) < 1.2 && Math.abs(distance(player, w) - w.r) < 0.6 && sees(w, player)) { w.hit = true; player.hit(SLAM.damage, w); }
+      if (w.r >= SLAM.to) { scene.remove(w.m); w.m.material.dispose(); waves.splice(i, 1); }
+    }
+  }
+
   // ---------- robots ----------
   const ringGeo = new THREE.RingGeometry(0.8, 1, 24).rotateX(-Math.PI / 2);
   const barBack = new THREE.SpriteMaterial({ color: '#111', depthTest: false });
@@ -263,18 +282,38 @@ export function createCombat(scene, player) {
     squad.kinds.forEach((_, n) => spawn(squad, n));
   }
   squads.forEach(q => q.startWay = q.way);
-  // a wiped out road squad is replaced out of the warehouse, if it has enough in stock, and they set out two abreast
-  let factory = null, cleared = () => false;
-  function send(squad) {
-    squad.s = squad.start; squad.way = squad.startWay; squad.wait = REBUILD; squad.offset = { x: 0, y: 0 }; squad.goal = null;
-    squad.kinds.forEach((_, n) => spawn(squad, n, { x: factory.gate.x - Math.floor(n / 2) * 1.2, y: factory.gate.y + (n % 2 ? 0.7 : -0.7) }));
+  // Losses on the roads are made good out of the warehouse: a few seconds after the first one, everything that is
+  // missing by then, from whatever squads, sets out as one convoy. What the warehouse cannot supply waits for the next.
+  let factory = null, cleared = () => false, due = REBUILD, release = 0;
+  const convoy = []; // [squad, member], taken out of stock and not yet through the door
+  function dispatch(dt) {
+    if (!factory) return;
+    if (convoy.length) { // they leave in pairs, close behind one another
+      if ((release -= dt) > 0) return;
+      release = 0.3;
+      convoy.splice(0, 2).forEach(([squad, n], i) => spawn(squad, n, { x: factory.gate.x, y: factory.gate.y + (i ? -0.7 : 0.7) }));
+      return;
+    }
+    const missing = [];
+    for (const q of squads) {
+      if (q.indoor) continue; // indoors, broken is broken
+      const here = new Set();
+      for (const b of bots) if (b.squad === q && b.state !== 'dead') here.add(b.n);
+      if (!here.size) { q.s = q.start; q.way = q.startWay; q.offset = { x: 0, y: 0 }; q.goal = null; } // a whole squad starts its beat afresh
+      q.kinds.forEach((_, n) => { if (!here.has(n)) missing.push([q, n]); });
+    }
+    if (!missing.length) { due = REBUILD; return; }
+    if ((due -= dt) > 0) return;
+    due = REBUILD; release = 0;
+    convoy.push(...missing.filter(([q, n]) => factory.take([q.kinds[n]])));
   }
   const after = b => b.route ? 'march' : 'patrol'; // what it goes back to once it loses you
   function removeBot(b) { scene.remove(b.actor.object, b.ring, b.back, b.front); }
 
   function reset() {
-    bots.forEach(removeBot); bots.length = 0;
+    bots.forEach(removeBot); bots.length = 0; convoy.length = 0; due = REBUILD;
     bolts.forEach(b => scene.remove(b.m)); bolts.length = 0;
+    waves.forEach(w => scene.remove(w.m)); waves.length = 0;
     squads.forEach(spawnSquad);
   }
 
@@ -283,7 +322,7 @@ export function createCombat(scene, player) {
     if (b.state === 'dead' || player.unseen) return; // not even a blow tells them where you are
     b.seen = { x: at.x, y: at.y };
     if (!['patrol', 'search', 'march'].includes(b.state)) return;
-    for (const o of bots) if (o.squad === b.squad && ['patrol', 'search', 'march'].includes(o.state)) { o.state = 'alert'; o.t = 0.4; o.seen = { ...b.seen }; }
+    for (const o of bots) if (o.squad === b.squad && ['patrol', 'search', 'march'].includes(o.state) && !(o.state === 'march' && distance(o, b) > 30)) { o.state = 'alert'; o.t = 0.4; o.seen = { ...b.seen }; }
     sound('alert');
   }
   const sameFloor = b => Math.abs(b.h - (player.h || 0)) < 1.8;
@@ -367,6 +406,8 @@ export function createCombat(scene, player) {
           b.facing = turnToward(b.facing, angleTo(b, player), dt * 8);
           if (b.cool <= 0) { b.state = 'windup'; b.t = K.windup; }
         }
+      } else if (b.kind === 'red' && sight && d < SLAM.from && b.cool <= 0 && clock >= (b.slamAt || 0)) {
+        b.state = 'windup'; b.t = SLAM.windup; b.slam = true; // up it goes: be ready to jump
       } else if (sight && d < K.reach) {
         b.facing = turnToward(b.facing, angleTo(b, player), dt * 10);
         if (b.cool <= 0) { b.state = 'windup'; b.t = K.windup; }
@@ -376,7 +417,8 @@ export function createCombat(scene, player) {
       b.facing = turnToward(b.facing, angleTo(b, player), dt * (b.kind === 'red' ? 2.5 : 6));
       if (b.t <= 0) {
         b.state = 'chase'; b.cool = K.rest;
-        if (b.kind === 'blue') {
+        if (b.slam) { b.slam = false; b.slamAt = clock + SLAM.every; shock(b.x, b.y, b.h); }
+        else if (b.kind === 'blue') {
           // aim where you are heading, and fire a pair
           const lead = d / 22, aim = angleTo(b, { x: player.x + player.vx * lead, y: player.y + player.vy * lead });
           for (const off of [-0.035, 0.05]) bolt(b.x + Math.sin(aim) * 0.8, b.y - Math.cos(aim) * 0.8, aim + off, 22, 1.3, K.damage, b.h);
@@ -437,8 +479,9 @@ export function createCombat(scene, player) {
       const rolling = b.state === 'march'; // coming out from the factory, on wheels
       const gait = rolling ? 'idle' : b.running ? 'sprint' : b.pace > 0.2 ? 'walk' : 'idle';
       b.actor.wheels(rolling ? Math.max(0.1, b.pace) : 0, dt);
-      b.actor.pose(gait, { speed: gait === 'walk' ? b.pace / (h * 1.4) : gait === 'sprint' ? b.pace / (h * 2.8) : 1, armPose: arm });
-      b.actor.object.position.set(b.sx, 0.08, -b.sy);
+      const leap = b.slam && b.state === 'windup' ? 1 - b.t / SLAM.windup : 0; // 0 to 1 through the jump
+      b.actor.pose(leap ? 'jump' : gait, { once: !!leap, speed: gait === 'walk' ? b.pace / (h * 1.4) : gait === 'sprint' ? b.pace / (h * 2.8) : 1, armPose: leap ? null : arm });
+      b.actor.object.position.set(b.sx, 0.08 + Math.sin(Math.PI * leap) * 1.8, -b.sy);
       b.actor.object.rotation.x = 0; b.actor.object.rotation.order = 'YXZ'; if (rolling) b.actor.object.rotation.x = 0.16; // leaning into it
       b.actor.object.rotation.y = b.sf;
     }
@@ -471,10 +514,9 @@ export function createCombat(scene, player) {
     gun.cool -= dt; gun.swing -= dt; clock += dt;
     for (const q of squads) {
       const crew = bots.filter(b => b.squad === q && b.state !== 'dead');
-      // indoors, broken is broken; a road squad is replaced from the factory
-      if (!crew.length) { if (!q.indoor && factory && (q.wait -= dt) <= 0 && factory.take(q.kinds)) send(q); continue; }
-      // the squad moves along its beat only while all of it is on patrol
-      if (crew.every(b => b.state === 'patrol')) {
+      if (!crew.length) continue;
+      // the squad moves along its beat only while none of it is busy; replacements still on their way catch it up
+      if (crew.some(b => b.state === 'patrol') && crew.every(b => b.state === 'patrol' || b.state === 'march')) {
         if (q.radius) roam(q, dt);
         else if (q.posts) q.s += dt;
         else {
@@ -484,7 +526,9 @@ export function createCombat(scene, player) {
         }
       }
     }
+    dispatch(dt);
     if (firing) attack();
+    spread(dt);
 
     for (const b of bots) updateBot(b, dt);
     // you hear replacements coming on their wheels from 100 m off, swelling gently
