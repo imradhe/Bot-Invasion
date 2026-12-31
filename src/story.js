@@ -210,8 +210,10 @@ export function createStory({ scene, player, M, TH, message, showCards, hunted, 
     const bat = props.get(BAT); if (bat) bat.visible = state.step <= BAT_STEP;
     const gadget = props.get(4); if (gadget) gadget.visible = state.step <= LOCATOR_STEP;
     const makings = props.get(72)?.getObjectByName('makings'); if (makings) makings.visible = state.step <= PARTS_STEP;
-    halo.visible = !!(at && s.act && props.has(s.item));
-    if (halo.visible) { halo.position.set(at.x, 0, -at.y); halo.userData.level = at.h; delete halo.userData.top; }
+    // the bat is ringed for as long as it lies there, whether or not you have been to the mess
+    const ringed = state.step <= BAT_STEP ? items.get(BAT) : at && s.act && props.has(s.item) ? at : null;
+    halo.visible = !!ringed;
+    if (ringed) { halo.position.set(ringed.x, 0, -ringed.y); halo.userData.level = ringed.h; delete halo.userData.top; }
   }
   let onScene = null; // plays the cutscene a step calls for
   function advance() {
