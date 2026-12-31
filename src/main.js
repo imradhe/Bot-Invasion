@@ -948,14 +948,12 @@ function serve(dt) { // only the machines near enough to see are kept moving
 const messDoor = createMessDoor(scene);
 const clock = createDayNight(scene, campus);
 const weather = createWeather(scene, campus, clock);
-// begin somewhere no patrol can see: the usual start, or the nearest open spot well away from every beat
-const quiet = p => combat.squads.every(q => q.points.every(o => distance(o, p) > 30));
-const fine = p => quiet(p) && !blocked(p.x, p.y, 0.6);
+// begin where the map says, under the windows; only something solid there moves it, to the nearest open spot
 const base = story.start;
 let start = base;
-for (let d = 3; !fine(start) && d < 200; d += 3) for (let a = 0; a < 6.28 && !fine(start); a += 0.3) {
+for (let d = 1; blocked(start.x, start.y, 0.6) && d < 20; d++) for (let a = 0; a < 6.28 && blocked(start.x, start.y, 0.6); a += 0.3) {
   const p = { x: base.x + Math.cos(a) * d, y: base.y + Math.sin(a) * d };
-  if (!outside(p.x, p.y, 0.6) && !blocked(p.x, p.y, 0.6) && !campus.solidAt(p.x, p.y) && quiet(p)) start = p;
+  if (!outside(p.x, p.y, 0.6) && !blocked(p.x, p.y, 0.6) && !campus.solidAt(p.x, p.y)) start = p;
 }
 Object.assign(START, start);
 const pinned = at.length >= 2 && at.every(Number.isFinite);
