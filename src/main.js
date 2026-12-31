@@ -3,7 +3,7 @@ import { camH } from '../vendor/iiith3d/terrain.js';
 import { BOUNDS, blocked, outside, floorAt, buildWorld, lineBlocked, label, addSolid, flightBlocked, ceilingAt } from './world.js';
 import { makeActor } from './character.js';
 import { createWeather } from './weather.js';
-import { createCombat, ARSENAL, SIGHT, JAMS } from './combat.js';
+import { createCombat, ARSENAL, SIGHT, JAMS, SIEGE } from './combat.js';
 import { createDayNight } from './daynight.js';
 import { sound, unlockAudio, setLevel, rocket } from './audio.js';
 import { CODES, createCheats } from './cheats.js';
@@ -21,6 +21,7 @@ import { createLocator } from './locator.js';
 import { createBlackout } from './blackout.js';
 import { createForge } from './forge.js';
 import { createJammer } from './jammer.js';
+import { createAmbush } from './ambush.js';
 import { nearestFree, forget } from './nav.js';
 import { roadKey } from './access.js';
 import { createStory } from './story.js';
@@ -409,7 +410,7 @@ function drawMap() {
     g.save(); g.setLineDash([10, 6]); g.lineWidth = 4; g.strokeStyle = '#53e0ff'; g.fillStyle = '#53e0ff30';
     g.beginPath(); g.arc(sx(jam.x), sy(jam.y), JAMS * zoom, 0, 7); g.fill(); g.stroke(); g.restore();
     dot(jam, '#53e0ff', 6);
-    g.font = '800 13px system-ui'; g.textAlign = 'center'; g.lineWidth = 4; g.strokeStyle = '#000'; g.strokeText('JAMMED', sx(jam.x), sy(jam.y) + JAMS * zoom - 6); g.fillStyle = '#53e0ff'; g.fillText('JAMMED', sx(jam.x), sy(jam.y) + JAMS * zoom - 6); g.lineWidth = 1;
+    g.font = '800 13px system-ui'; g.textAlign = 'center'; g.lineWidth = 4; g.strokeStyle = '#000'; g.strokeText('NO REPLACEMENTS', sx(jam.x), sy(jam.y) + JAMS * zoom - 6); g.fillStyle = '#53e0ff'; g.fillText('NO REPLACEMENTS', sx(jam.x), sy(jam.y) + JAMS * zoom - 6); g.lineWidth = 1;
   }
   const at = story.blip();
   if (at) dot(at, '#ffd23f', 8);
@@ -517,6 +518,7 @@ function scene_() {
   if (blackout.phase === 'room') return blackout.skip;
   if (forge.active) return forge.skip;
   if (jammer.active) return jammer.skip;
+  if (ambush.active) return ambush.skip;
   if (meal.running) return meal.skip;
   if (locator.busy) return locator.skip;
   return story.playing ? story.skipScene : null;
@@ -670,7 +672,8 @@ function update(dt) {
   character.boots(thrust, dt); rocket(thrust);
   if (moved > 0.5 && !rolls && !player.air && !player.sneaking && player.roll <= 0 && (player.stride += moved * dt) > 1.3) { player.stride = 0; sound('step'); }
   combat.sightRange = SIGHT - clock.night * 6; // bots see less after dark
-  combat.jam = story.jamming;
+  combat.jam = story.jamming || story.quiet;
+  combat.siege = story.besieged;
   combat.update(dt, firing);
   if (!story.camerasOff && cctv.spot(dt)) message('A camera has seen you');
   story.update(dt);
@@ -879,6 +882,7 @@ const cctv = createCCTV({ scene, M, renderer, campus, TH, player, you: character
     g.fillStyle = '#53e0ff'; g.font = '700 22px system-ui'; g.fillText('CAMPUS · LIVE', 14, 28);
   } });
 const story = createStory({ scene, player, M, TH, message, showCards, bench, chits: hideChits(campus), bins: campus.bins,
+  standing: (spot, reach) => combat.left(spot, reach),
   hunted: () => combat.bots.some(b => ['alert', 'chase', 'windup'].includes(b.state)) });
 combat.onDeath = story.drop;
 combat.cleared = story.cleared;
@@ -886,7 +890,9 @@ const works = createFactory({ scene, campus, TH });
 combat.factory = works;
 story.floorPlan(floorPlans({ floors: campus.fl, world: campus.w }, [{ key: 'vindhya', name: 'Vindhya', interior: true }])[1]);
 const canteens = M.places.canteens;
-const canteen = createCanteen({ canteens, player, story, message, clock: { get time() { return clock.time; } },
+const canteen = createCanteen({ canteens, player, story, message,
+  shut: c => story.besieged && distance(c, story.besieged) < SIEGE.zone ? 'Too many bots: there is no stopping to eat here'
+    : story.mealDue && distance(c, story.quiet) < SIEGE.zone && combat.left(story.quiet, 30) ? 'Clear the bots off the canteen first' : '', clock: { get time() { return clock.time; } },
   pause: () => { paused = true; firing = aiming = false; Object.keys(keys).forEach(k => keys[k] = false); document.exitPointerLock?.(); },
   resume: () => { paused = false; lock(); } });
 // the rolling inventory: from the game on I, or from the pause menu, and it goes back to whichever it was
@@ -976,7 +982,7 @@ if (!PLANNING) renderer.setAnimationLoop(now => {
   if (document.hidden || now - last < FRAME - 2) return;
   $('skip').hidden = !scene_() || !$('menu').hidden && !cinema;
   if (cinema) { cinema.update(Math.min(0.05, (now - last) / 1000) * speed()); last = now; return; }
-  if (!paused || locator.busy || locator.awarding || blackout.phase || forge.active || jammer.active) idle = 0; else if (++idle > 30) { last = now; return; }
+  if (!paused || locator.busy || locator.awarding || blackout.phase || forge.active || jammer.active || ambush.active) idle = 0; else if (++idle > 30) { last = now; return; }
   if (!paused && now - last < 250) pace(now - last); // a long gap is a hidden tab, not a slow machine
   const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000)); last = now;
   if (!paused) {
@@ -991,6 +997,7 @@ if (!PLANNING) renderer.setAnimationLoop(now => {
   blackout.update(dt * speed(), camera);
   forge.update(dt * speed(), camera);
   jammer.update(paused && !jammer.active ? 0 : dt * speed(), camera);
+  ambush.update(dt * speed(), camera);
   hud(now);
   if (!locator.awarding) render(dt); // the achievement has the screen to itself
   locator.draw(dt * speed());
@@ -1013,6 +1020,13 @@ const jammer = createJammer({
   began() { paused = true; firing = aiming = false; Object.keys(keys).forEach(k => keys[k] = false); document.body.classList.add('watching'); },
   ended() { paused = false; document.body.classList.remove('watching'); },
 });
-story.onScene = (name, after) => name === 'forge' ? forge.start(after) : name === 'jammer' ? jammer.start(after) : blackout.start();
+// they come back after your meal
+const ambush = createAmbush({
+  scene, TH, player, you: character.object,
+  began() { paused = true; firing = aiming = false; Object.keys(keys).forEach(k => keys[k] = false); document.body.classList.add('watching'); },
+  ended() { paused = false; player.safe = -5; document.body.classList.remove('watching'); }, // a few seconds to get away
+});
+const scenes = { forge, jammer, ambush };
+story.onScene = (name, after) => scenes[name] ? scenes[name].start(after) : blackout.start();
 // handle for checking the game from the browser console
 window.game = { get cinema() { return cinema; }, player, clock, combat, story, view, camera, locate: (x, y) => { walker.p.set(x, floorAt(x, y), -y); return where().n; } };

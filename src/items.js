@@ -171,7 +171,7 @@ function blaster() {
   return g;
 }
 
-/** The jammer: a box of electronics with a mast that stands up out of it. */
+/** The fake signal transmitter: a box of electronics with a mast that stands up out of it. */
 function jammer() {
   const g = new THREE.Group();
   const mat = (color, extra) => new THREE.MeshStandardMaterial({ color, roughness: 0.5, ...extra });

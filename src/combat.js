@@ -25,6 +25,8 @@ const GUARD = [...SQUAD, 'blue', 'red'];    // the canteens get a second blue an
 const PLACES = [[-1.2, 0], [0, 1.2], [1.2, 0], [-1.2, 2.8], [1.2, 2.8]];
 export const SIGHT = 18; // how far a patrol sees ahead
 export const JAMS = 90; // metres the jammer reaches: the whole of Research Street from the canteen
+// the crowd at a canteen under siege: how many, how far out they reach, how much room is left in the middle, and how soon one is replaced
+export const SIEGE = { size: 14, zone: 34, clear: 11, every: 1.5, kinds: ['yellow', 'yellow', 'blue', 'yellow', 'yellow', 'blue', 'red'] };
 export const GAP = 37;   // closest two squads' beats may come: more than twice SIGHT, so only one is set off at a time
 const PACE = 1.6, BEAT = 22, SHORTEST = 8, GIVE_UP = 60;
 
@@ -307,6 +309,38 @@ export function createCombat(scene, player) {
     const at = q.radius ? q.centre : post ? { x: (post.from.x + post.to.x) / 2, y: (post.from.y + post.to.y) / 2 } : q.points[q.points.length >> 1];
     return distance(at, jam) < JAMS;
   };
+  // Until the fake signal is out, a canteen under siege never runs short of bots. It is manned from the start, and
+  // once you have struck there, what comes to make up the numbers comes after you.
+  let siege = null, manned = false, next = 0, heat = 0;
+  const besiegers = [];
+  function ground() { // somewhere to stand about the canteen, not on top of you
+    for (let tries = 0; tries < 40; tries++) {
+      const a = Math.random() * 6.28, r = SIEGE.clear + Math.random() * (SIEGE.zone - SIEGE.clear - 6);
+      const p = { x: siege.x + Math.cos(a) * r, y: siege.y + Math.sin(a) * r };
+      if (!barred(p.x, p.y, 0.6, 0) && distance(p, player) > 16) return p;
+    }
+    return null;
+  }
+  function reinforce(hunting) {
+    const at = ground();
+    if (!at) return;
+    const kind = SIEGE.kinds[besiegers.length % SIEGE.kinds.length];
+    let q = besiegers.find(q => !bots.some(b => b.squad === q && b.state !== 'dead')); // a place that has fallen empty
+    if (!q) { if (besiegers.length >= SIEGE.size) return; besiegers.push(q = { kinds: [kind], name: 'Siege', h: 0, s: 0, start: 0, way: 1 }); }
+    q.posts = [{ from: at, to: at, length: 0 }];
+    spawn(q, 0);
+    if (hunting) alert(bots[bots.length - 1], player);
+  }
+  function lay(dt) {
+    if (!siege) return;
+    if (!manned) { manned = true; for (let i = 0; i < SIEGE.size; i++) reinforce(false); }
+    heat -= dt;
+    const here = distance(player, siege) < SIEGE.zone && player.hp > 0;
+    const alive = bots.filter(b => besiegers.includes(b.squad) && b.state !== 'dead');
+    if (here && alive.some(b => !['patrol', 'search'].includes(b.state))) heat = 8;
+    if (!here || heat <= 0) next = SIEGE.every;
+    if (alive.length < SIEGE.size && (next -= dt) <= 0) { next = SIEGE.every; reinforce(here && heat > 0); }
+  }
   function dispatch(dt) {
     if (!factory) return;
     if (convoy.length) { // they leave in pairs, close behind one another
@@ -337,6 +371,7 @@ export function createCombat(scene, player) {
     bolts.forEach(b => scene.remove(b.m)); bolts.length = 0;
     waves.forEach(w => scene.remove(w.m)); waves.length = 0;
     squads.forEach(spawnSquad);
+    besiegers.length = 0; manned = false; heat = 0;
   }
 
   // a bot that notices you tells its own squad, and nobody else
@@ -362,6 +397,7 @@ export function createCombat(scene, player) {
     alert(b, player);
     if (b.kind === 'blue') b.cover = findCover(b);
     if (b.hp > 0) return;
+    if (besiegers.includes(b.squad)) heat = 20; // one down: the others are sent for
     b.state = 'dead'; b.t = 2.5; destroyed++; sound('destroy'); onDeath?.(b);
     burst(b.x, b.y, b.K.height * 0.5, '#ff9a3c', 30, 7, b.h);
     b.ring.visible = b.back.visible = b.front.visible = false;
@@ -667,7 +703,7 @@ export function createCombat(scene, player) {
         }
       }
     }
-    if (world) dispatch(world);
+    if (world) { dispatch(world); lay(world); }
     if (firing) attack();
     if (world) spread(world);
 
@@ -705,6 +741,9 @@ export function createCombat(scene, player) {
     set pace(n) { pace = n; },
     set armour(on) { armour = on; },
     set jam(spot) { if (spot && !jam) { jam = spot; for (let i = convoy.length - 1; i >= 0; i--) if (jammed(convoy[i][0])) convoy.splice(i, 1); } jam = spot; },
+    set siege(spot) { siege = spot; },
+    /** How many bots out of doors are still standing: within `reach` of a spot, or else all that the jam covers. */
+    left: (spot, reach) => bots.filter(b => b.state !== 'dead' && !b.indoor && (reach ? distance(b, spot) < reach : jam && jammed(b.squad))).length,
     set joined(on) { joined = on; if (!on) dismiss(); },
     bots, squads, gun, update, attack, reset, alarm,
     get streets() { return squadsOnStreets; },

@@ -1,4 +1,4 @@
-// The jammer at Vindhya Canteen: its mast goes up in a short scene, and from then on it pulses where you left it.
+// The fake signal transmitter at Vindhya Canteen: its mast goes up in a short scene, and from then on it pulses where you left it.
 import * as THREE from 'three';
 import { itemModel } from './items.js';
 import { sound } from './audio.js';
@@ -46,7 +46,7 @@ export function createJammer({ scene, TH, story, you, began, ended }) {
       });
       if (!playing) return;
       you.visible = false;
-      if (t > 2 && pulses < 1 + Math.floor((t - 2) / 0.8) && pulses < 4) { pulses++; sound('jam'); say('Jamming the replacement signal'); }
+      if (t > 2 && pulses < 1 + Math.floor((t - 2) / 0.8) && pulses < 4) { pulses++; sound('jam'); say('Sending a false all-clear'); }
       const turn = 0.6 + t * 0.22, far = 3 + Math.max(0, t - 2) * 1.6;
       camera.position.set(at.x + Math.sin(turn) * far, base + 1.6 + Math.max(0, t - 2) * 1.1, -at.y + Math.cos(turn) * far);
       camera.lookAt(at.x, base + 1.1, -at.y);
