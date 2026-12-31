@@ -3,7 +3,7 @@ import { camH } from '../vendor/iiith3d/terrain.js';
 import { BOUNDS, blocked, outside, floorAt, buildWorld, lineBlocked, label, addSolid, flightBlocked, ceilingAt } from './world.js';
 import { makeActor } from './character.js';
 import { createWeather } from './weather.js';
-import { createCombat, ARSENAL, SIGHT, JAMS, SIEGE } from './combat.js';
+import { createCombat, ARSENAL, SIGHT, SAFE } from './combat.js';
 import { createDayNight } from './daynight.js';
 import { sound, unlockAudio, setLevel, rocket } from './audio.js';
 import { CODES, createCheats } from './cheats.js';
@@ -406,11 +406,16 @@ function drawMap() {
     }
   }
   const jam = story.jamming;
-  if (jam) { // the ground the jammer covers
-    g.save(); g.setLineDash([10, 6]); g.lineWidth = 4; g.strokeStyle = '#53e0ff'; g.fillStyle = '#53e0ff30';
-    g.beginPath(); g.arc(sx(jam.x), sy(jam.y), JAMS * zoom, 0, 7); g.fill(); g.stroke(); g.restore();
+  if (jam) { // the safe zone the fake signal makes: round the canteen and along Research Street
+    const zone = document.createElement('canvas'); zone.width = g.canvas.width; zone.height = g.canvas.height;
+    const z = zone.getContext('2d'); z.setTransform(g.getTransform()); // drawn solid apart, then laid on thinly, so the two do not add up
+    z.fillStyle = z.strokeStyle = '#53e0ff'; z.lineCap = z.lineJoin = 'round'; z.lineWidth = SAFE.wide * 2 * zoom;
+    z.beginPath(); SAFE.street().forEach(([x, y], i) => z[i ? 'lineTo' : 'moveTo'](sx(x), sy(y))); z.stroke();
+    z.beginPath(); z.arc(sx(SAFE.canteen.x), sy(SAFE.canteen.y), SAFE.around * zoom, 0, 7); z.fill();
+    g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 0.4; g.drawImage(zone, 0, 0); g.restore();
     dot(jam, '#53e0ff', 6);
-    g.font = '800 13px system-ui'; g.textAlign = 'center'; g.lineWidth = 4; g.strokeStyle = '#000'; g.strokeText('NO REPLACEMENTS', sx(jam.x), sy(jam.y) + JAMS * zoom - 6); g.fillStyle = '#53e0ff'; g.fillText('NO REPLACEMENTS', sx(jam.x), sy(jam.y) + JAMS * zoom - 6); g.lineWidth = 1;
+    const x = sx(SAFE.canteen.x), y = sy(SAFE.canteen.y) + SAFE.around * zoom - 6;
+    g.font = '800 13px system-ui'; g.textAlign = 'center'; g.lineWidth = 4; g.strokeStyle = '#000'; g.strokeText('SAFE ZONE', x, y); g.fillStyle = '#53e0ff'; g.fillText('SAFE ZONE', x, y); g.lineWidth = 1;
   }
   const at = story.blip();
   if (at) dot(at, '#ffd23f', 8);
@@ -672,8 +677,8 @@ function update(dt) {
   character.boots(thrust, dt); rocket(thrust);
   if (moved > 0.5 && !rolls && !player.air && !player.sneaking && player.roll <= 0 && (player.stride += moved * dt) > 1.3) { player.stride = 0; sound('step'); }
   combat.sightRange = SIGHT - clock.night * 6; // bots see less after dark
-  combat.jam = story.jamming || story.quiet;
-  combat.siege = story.besieged;
+  combat.safe = !!story.jamming;
+  combat.delay = story.lull;
   combat.update(dt, firing);
   if (!story.camerasOff && cctv.spot(dt)) message('A camera has seen you');
   story.update(dt);
@@ -882,7 +887,7 @@ const cctv = createCCTV({ scene, M, renderer, campus, TH, player, you: character
     g.fillStyle = '#53e0ff'; g.font = '700 22px system-ui'; g.fillText('CAMPUS · LIVE', 14, 28);
   } });
 const story = createStory({ scene, player, M, TH, message, showCards, bench, chits: hideChits(campus), bins: campus.bins,
-  standing: (spot, reach) => combat.left(spot, reach),
+  standing: area => combat.standing(area), incoming: () => combat.incoming(),
   hunted: () => combat.bots.some(b => ['alert', 'chase', 'windup'].includes(b.state)) });
 combat.onDeath = story.drop;
 combat.cleared = story.cleared;
@@ -890,9 +895,7 @@ const works = createFactory({ scene, campus, TH });
 combat.factory = works;
 story.floorPlan(floorPlans({ floors: campus.fl, world: campus.w }, [{ key: 'vindhya', name: 'Vindhya', interior: true }])[1]);
 const canteens = M.places.canteens;
-const canteen = createCanteen({ canteens, player, story, message,
-  shut: c => story.besieged && distance(c, story.besieged) < SIEGE.zone ? 'Too many bots: there is no stopping to eat here'
-    : story.mealDue && distance(c, story.quiet) < SIEGE.zone && combat.left(story.quiet, 30) ? 'Clear the bots off the canteen first' : '', clock: { get time() { return clock.time; } },
+const canteen = createCanteen({ canteens, player, story, message, clock: { get time() { return clock.time; } },
   pause: () => { paused = true; firing = aiming = false; Object.keys(keys).forEach(k => keys[k] = false); document.exitPointerLock?.(); },
   resume: () => { paused = false; lock(); } });
 // the rolling inventory: from the game on I, or from the pause menu, and it goes back to whichever it was
@@ -1020,11 +1023,12 @@ const jammer = createJammer({
   began() { paused = true; firing = aiming = false; Object.keys(keys).forEach(k => keys[k] = false); document.body.classList.add('watching'); },
   ended() { paused = false; document.body.classList.remove('watching'); },
 });
-// they come back after your meal
+// the replacements arrive, and you run for it
 const ambush = createAmbush({
-  scene, TH, player, you: character.object,
+  scene, TH, player, character,
+  spots: () => { const at = id => M.places.items.find(o => o.id === id), [x, y] = at(72).at, [px, py] = at(7).at; return { bench: { x, y, h: at(72).h }, hall: { x: px - 2, y: py - 2 } }; },
   began() { paused = true; firing = aiming = false; Object.keys(keys).forEach(k => keys[k] = false); document.body.classList.add('watching'); },
-  ended() { paused = false; player.safe = -5; document.body.classList.remove('watching'); }, // a few seconds to get away
+  ended() { paused = false; player.safe = -3; document.body.classList.remove('watching'); },
 });
 const scenes = { forge, jammer, ambush };
 story.onScene = (name, after) => scenes[name] ? scenes[name].start(after) : blackout.start();

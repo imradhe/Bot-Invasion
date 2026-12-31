@@ -1,7 +1,6 @@
 // The story: prologue, missions, the things to pick up, student ID cards, and saving.
 // Where everything is comes from map.js (places.items), so it can be moved in bots.html.
 import * as THREE from 'three';
-import { JAMS } from './combat.js';
 import { floorAt } from './world.js';
 import { nearestFree, barred } from './nav.js';
 import { sound } from './audio.js';
@@ -31,20 +30,16 @@ const STEPS = [
   { item: 7, act: 'Build the pulse blaster', craft: { battery: 3, circuit: 1 }, done: 'Built the pulse blaster', blip: true, scene: 'forge',
     brief: 'Build a *pulse blaster* in the *3D printing lab*, B3-102. It takes 3 batteries and 1 circuit: the lab has the filament.',
     card: ['Congrats! You built the pulse blaster.', 'It shoots from a distance. Scroll to switch weapons.\nNow take back Vindhya Canteen.', 'blaster'] },
-  { item: 73, clear: true, done: 'Cleared Vindhya Canteen', blip: true, brief: 'Clear the bots at *Vindhya Canteen* and *Research Street*.',
-    card: ['CANTEEN CLEAR', 'Eat and get your strength back.'] },
-  // finished by eating there, and nowhere else; then they come back
-  { item: 73, eat: true, here: true, done: 'Ate at Vindhya Canteen', blip: true, scene: 'ambush', safe: 72,
-    brief: 'Eat at *Vindhya Canteen* and get your strength back.' },
-  { item: 72, act: 'Build the transmitter', done: 'Built the fake signal transmitter', blip: true,
-    brief: 'Build a *fake signal transmitter* from the parts in the *Electronics Lab*, B3-103.',
-    card: ['Congrats! You built a fake signal transmitter.', 'It tells the system every bot is still standing. Plant it at Vindhya Canteen.', 'jammer'] },
-  { item: 73, act: 'Plant the transmitter', done: 'Planted the fake signal transmitter', blip: true, scene: 'jammer', safe: 72,
-    brief: 'Plant the *fake signal transmitter* at *Vindhya Canteen*. Do not stop to fight.',
-    card: ['FAKE SIGNAL ON', 'The system thinks every bot here is still standing, so it sends no more.'] },
-  { item: 73, sweep: true, done: 'Cleared Research Street and Vindhya Canteen', blip: true,
-    brief: 'Now clear *Vindhya Canteen* and *Research Street*. No more are coming.',
-    card: ['MISSION COMPLETE', 'Research Street and Vindhya Canteen are yours.'] },
+  // ends not when the place is clear but when you see what clearing it is worth
+  { item: 73, clear: true, done: 'Saw the replacements coming', blip: true, scene: 'ambush', safe: 72, brief: 'Clear the bots at *Vindhya Canteen* and *Research Street*.' },
+  { item: 72, act: 'Build the transmitter', craft: { circuit: 2 }, done: 'Built the fake signal transmitter', blip: true,
+    brief: 'Build a *fake signal transmitter* in the *Electronics Lab*, B3-103, next to the 3D printing lab. It takes 2 circuits.',
+    card: ['Congrats! You built a fake signal transmitter.', 'Clear Research Street and the canteen again, then install it at the canteen.', 'jammer'] },
+  { item: 73, area: 'street', done: 'Cleared Research Street', blip: true, safe: 72, brief: 'Clear *Research Street* again.' },
+  { item: 73, area: 'canteen', done: 'Cleared Vindhya Canteen', blip: true, safe: 72, brief: 'Now clear *Vindhya Canteen*.' },
+  { item: 73, act: 'Install the transmitter', done: 'Installed the fake signal transmitter', blip: true, scene: 'jammer', safe: 72,
+    brief: 'Install the *fake signal transmitter* at *Vindhya Canteen*.',
+    card: ['SAFE ZONE', 'Vindhya Canteen and Research Street are safe now. No bot comes back.'] },
 ];
 // hints come up one at a time, each only once
 const HINTS = {
@@ -62,16 +57,15 @@ const MEAL = 80; // what a mess meal costs on an ID card
 const START_ITEM = 1, BAT = 2, REGISTER = 3, LOCATOR = 4, HUNGRY = 50;
 const BAT_STEP = STEPS.findIndex(s => s.item === BAT), LOCATOR_STEP = STEPS.findIndex(s => s.item === LOCATOR);
 const CAMERA_STEP = STEPS.findIndex(s => s.act === 'Turn the cameras off'), CRAFT_STEP = STEPS.findIndex(s => s.craft);
-const CLEAR_STEP = STEPS.findIndex(s => s.clear), MEAL_STEP = STEPS.findIndex(s => s.here);
-const PARTS_STEP = STEPS.findIndex(s => s.act === 'Build the transmitter'), PLANT_STEP = STEPS.findIndex(s => s.act === 'Plant the transmitter');
-const CANTEEN = 30; // metres round the canteen that have to be empty for it to count as clear
+const CLEAR_STEP = STEPS.findIndex(s => s.clear), BUILD_STEP = STEPS.findIndex(s => s.act === 'Build the transmitter'), PLANT_STEP = STEPS.findIndex(s => s.act === 'Install the transmitter');
+const PARTS_STEP = BUILD_STEP, LULL = 180; // seconds between convoys once you have the transmitter: time to clear the street and the canteen
 const PART_NAMES = { battery: ['battery', 'batteries'], circuit: ['circuit', 'circuits'] };
 const HUNGER = ['YOUR HEALTH IS LOW', 'You need to eat something to regain health.\n\nFind a place to eat nearby.\n\nVindhya Canteen is heavily guarded. CIE Cafe is easier to clear and reach.'];
 const OPENS = 14, DEADLINE = 18; // you land at 2 PM, lunch is on until half past, and the locator has to be yours before dark (the sun sets at a quarter to 6)
 const LANDED_HP = 85; // what going through a window leaves you with
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 
-export function createStory({ scene, player, M, TH, message, showCards, hunted, bench, standing = () => 0, chits = [], bins = [] }) {
+export function createStory({ scene, player, M, TH, message, showCards, hunted, bench, standing = () => 0, incoming = () => false, chits = [], bins = [] }) {
   const items = new Map((M.places.items || []).map(o => {
     const h = o.h || 0;
     let [x, y] = o.at;
@@ -101,6 +95,8 @@ export function createStory({ scene, player, M, TH, message, showCards, hunted, 
   for (const s of [state, state.kept]) delete s.parts.spool; // no longer a thing to collect
   if (saved) rewind();
   if (STEPS[state.step]?.skip) state.step++; // saved while the register was still a must
+  // saved past the canteen by an earlier version, without ever having had the scene that leads to the transmitter: back there
+  if (state.step > CLEAR_STEP && !state.ambushed) state.step = state.kept.step = CLEAR_STEP;
   // every checkpoint reached is kept, to go back to from the pause screen
   const entry = label => ({ label, step: state.step, kept: snapshot(state.kept), seen: [...state.seen], dead: [...state.dead] });
   state.history ||= [entry(saved ? 'Last checkpoint' : 'Landed outside the window')];
@@ -221,6 +217,7 @@ export function createStory({ scene, player, M, TH, message, showCards, hunted, 
   function advance() {
     const s = step(), at = goal();
     state.step++;
+    if (s.scene === 'ambush') state.ambushed = true;
     if (step()?.skip) state.step++;
     // the errand to eat is only for someone who needs it; otherwise straight on to the cameras
     let hungry = state.step === LOCATOR_STEP + 1;
@@ -306,7 +303,7 @@ export function createStory({ scene, player, M, TH, message, showCards, hunted, 
     save(); refresh(); sound(found ? 'pickup' : 'step');
   }
   // the first of each is worth a word, but not in the middle of a fight: it waits until no bot is after you
-  let calm = 0;
+  let calm = 0, coming = 0;
   function congratulate(dt) {
     calm = player.hp > 0 && !hunted() ? calm + dt : 0;
     if (!state.unread.length || calm < 1.5) return;
@@ -333,15 +330,11 @@ export function createStory({ scene, player, M, TH, message, showCards, hunted, 
     start, goal,
     get camerasOff() { return state.step > CAMERA_STEP; },
     get blaster() { return state.step > CRAFT_STEP; },
-    /** Vindhya Canteen is overrun until the fake signal goes out from it. */
-    get besieged() { return state.step > MEAL_STEP && state.step <= PLANT_STEP ? items.get(STEPS[PLANT_STEP].item) : null; },
-    /** While you are taking the canteen back, nothing that falls about it is replaced yet. */
-    get quiet() { return state.step === CLEAR_STEP || state.step === MEAL_STEP ? items.get(STEPS[PLANT_STEP].item) : null; },
-    /** You are there to eat: the counter serves you, hungry or not, money or not. */
-    get mealDue() { return state.step === MEAL_STEP; },
     get jammerSpot() { return items.get(STEPS[PLANT_STEP].item); },
-    /** Where the jammer is, once it is planted. */
+    /** Where the transmitter is, once it is installed. */
     get jamming() { return state.step > PLANT_STEP ? items.get(STEPS[PLANT_STEP].item) : null; },
+    /** How long the bots take to be replaced just now; 0 for the usual. */
+    get lull() { return state.step > BUILD_STEP && state.step <= PLANT_STEP ? LULL : 0; },
     set onScene(fn) { onScene = fn; },
     /** Where the 3D printer is, and what the blaster takes against what you carry. */
     get lab() { return items.get(STEPS[CRAFT_STEP].item); },
@@ -372,7 +365,7 @@ export function createStory({ scene, player, M, TH, message, showCards, hunted, 
       return [
         !state.coupon && { kind: 'coupon', name: 'Temporary mess coupon', find: 'Given to freshers. There is only one.', use: 'Use it at the Bakul Mess kiosk during meal hours.', usable: true },
         state.step > BAT_STEP && { kind: 'bat', name: 'Cricket bat', find: 'Lying about outdoors.', use: 'Left click to swing at bots.' },
-        state.step === PLANT_STEP && { kind: 'jammer', name: 'Signal transmitter', find: 'From the Electronics Lab.', use: 'Plant it at Vindhya Canteen.' },
+        state.step > BUILD_STEP && state.step <= PLANT_STEP && { kind: 'jammer', name: 'Signal transmitter', find: 'Built in the Electronics Lab.', use: 'Install it at Vindhya Canteen.' },
         state.step > CRAFT_STEP && { kind: 'blaster', name: 'Pulse blaster', find: 'Built in the 3D printing lab.', use: 'Left click to shoot. Scroll to switch weapons.' },
         state.step > LOCATOR_STEP && { kind: 'locator', name: 'Locator', find: 'At Blue Locus Robotics, in CIE.', use: 'Press L to see bots and key places.', usable: true },
         state.cards && { kind: 'card', name: 'Student ID cards', count: state.cards, note: `₹${state.money} to spend`, find: 'Break bots. They drop them.', use: 'Pay for food at a kiosk: press E.', usable: true },
@@ -427,7 +420,7 @@ export function createStory({ scene, player, M, TH, message, showCards, hunted, 
       if (kind === 'coupon') state.coupon = true; else state.money -= MEAL;
       player.hp = Math.min(100, player.hp + 60); state.stats.meals++;
       message(`Lunch: health ${Math.ceil(player.hp)}`);
-      if (step()?.item === 'mess' || (step()?.eat && !step().here)) advance(); else { save(); refresh(); }
+      if (step()?.item === 'mess' || step()?.eat) advance(); else { save(); refresh(); }
     },
     get messOpen() { return messOpen(); },
     /** Have you anything to scan for a meal that you could use one now? */
@@ -468,8 +461,7 @@ export function createStory({ scene, player, M, TH, message, showCards, hunted, 
     ate(key) {
       if (key) state.sold.push(key);
       state.stats.meals++;
-      const s = step();
-      if (s?.eat && (!s.here || near(goal(), 40))) advance(); else save();
+      if (step()?.eat) advance(); else save();
     },
     /** The hour on the campus clock, as it was last saved. */
     get time() { return state.time; },
@@ -519,11 +511,14 @@ export function createStory({ scene, player, M, TH, message, showCards, hunted, 
       if (step() && !step().act && goal() && near(goal(), step().reach)) advance();
       pickUp(dt);
       congratulate(dt);
-      // the canteen, and later the whole street, count as cleared once you are there and nothing is left standing
+      // cleared once you are there and nothing is left standing. The first time, it is the replacements that end it
       const s = step();
-      if ((s?.clear || s?.sweep) && player.hp > 0) {
-        const at = goal(), reach = s.clear ? CANTEEN : JAMS;
-        if (Math.hypot(at.x - player.x, at.y - player.y) < reach && !standing(at, s.clear ? CANTEEN : 0)) advance();
+      if (!s?.clear) coming = 0;
+      if (s?.clear || s?.area) {
+        const at = goal(), there = s.area === 'street' || Math.hypot(at.x - player.x, at.y - player.y) < 60;
+        // replacements on their way are enough, with you still about the place: you hear them well before you see them
+        if (s.clear) coming = player.hp > 0 && incoming() && Math.hypot(at.x - player.x, at.y - player.y) < 130 ? coming + dt : 0;
+        if (player.hp > 0 && (s.clear ? coming > 4 || (there && !standing('both')) : there && !standing(s.area))) advance();
       }
     },
     /** Put the on-screen marker over the goal, pinned to the edge of the screen when it is out of view. */

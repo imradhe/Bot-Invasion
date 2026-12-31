@@ -24,9 +24,16 @@ const GUARD = [...SQUAD, 'blue', 'red'];    // the canteens get a second blue an
 // where each member walks, as [metres to the side, metres behind the squad's middle]
 const PLACES = [[-1.2, 0], [0, 1.2], [1.2, 0], [-1.2, 2.8], [1.2, 2.8]];
 export const SIGHT = 18; // how far a patrol sees ahead
-export const JAMS = 90; // metres the jammer reaches: the whole of Research Street from the canteen
-// the crowd at a canteen under siege: how many, how far out they reach, how much room is left in the middle, and how soon one is replaced
-export const SIEGE = { size: 14, zone: 34, clear: 11, every: 1.5, kinds: ['yellow', 'yellow', 'blue', 'yellow', 'yellow', 'blue', 'red'] };
+// The ground the fake signal makes safe: round Vindhya Canteen, and the length of Research Street
+export const SAFE = { canteen: { x: 15, y: 76 }, around: 34, wide: 14,
+  street: () => window.MAP.roads.find(r => r.k === 'pedestrian' && Math.hypot(r.p[0][0] - 118.2, r.p[0][1] + 54.2) < 3).p };
+const nearStreet = p => SAFE.street().some((b, i, all) => {
+  if (!i) return false;
+  const [ax, ay] = all[i - 1], ex = b[0] - ax, ey = b[1] - ay, k = Math.max(0, Math.min(1, ((p.x - ax) * ex + (p.y - ay) * ey) / (ex * ex + ey * ey || 1)));
+  return Math.hypot(p.x - ax - ex * k, p.y - ay - ey * k) < SAFE.wide;
+});
+const nearCanteen = p => Math.hypot(p.x - SAFE.canteen.x, p.y - SAFE.canteen.y) < SAFE.around;
+export const AREAS = { canteen: nearCanteen, street: nearStreet, both: p => nearCanteen(p) || nearStreet(p) };
 export const GAP = 37;   // closest two squads' beats may come: more than twice SIGHT, so only one is set off at a time
 const PACE = 1.6, BEAT = 22, SHORTEST = 8, GIVE_UP = 60;
 
@@ -293,6 +300,7 @@ export function createCombat(scene, player) {
       facing: Math.random() * 6.28, path: [], repath: 0, cool: 0, stun: 0, push: { x: 0, y: 0 }, seen: null, cover: null, moving: 0 });
   }
   function spawnSquad(squad) {
+    if (safe && local(squad)) return;
     squad.s = squad.start; squad.way = squad.startWay; squad.wait = REBUILD; squad.offset = { x: 0, y: 0 }; squad.goal = null;
     squad.kinds.forEach((_, n) => spawn(squad, n));
   }
@@ -301,46 +309,13 @@ export function createCombat(scene, player) {
   // missing by then, from whatever squads, sets out as one convoy. What the warehouse cannot supply waits for the next.
   let factory = null, cleared = () => false, due = REBUILD, release = 0;
   const convoy = []; // [squad, member], taken out of stock and not yet through the door
-  // a jammer keeps the call for replacements from getting out of the streets around it
-  let jam = null;
-  const jammed = q => {
-    if (!jam) return false;
-    const post = q.posts?.[0];
-    const at = q.radius ? q.centre : post ? { x: (post.from.x + post.to.x) / 2, y: (post.from.y + post.to.y) / 2 } : q.points[q.points.length >> 1];
-    return distance(at, jam) < JAMS;
+  // squads whose beat takes in the canteen or Research Street; with the fake signal out, none of them is ever seen again
+  let safe = false, delay = REBUILD;
+  const homes = new Map();
+  const local = q => {
+    if (!homes.has(q)) homes.set(q, !q.indoor && (q.points || []).some(p => AREAS.both(p)));
+    return homes.get(q);
   };
-  // Until the fake signal is out, a canteen under siege never runs short of bots. It is manned from the start, and
-  // once you have struck there, what comes to make up the numbers comes after you.
-  let siege = null, manned = false, next = 0, heat = 0;
-  const besiegers = [];
-  function ground() { // somewhere to stand about the canteen, not on top of you
-    for (let tries = 0; tries < 40; tries++) {
-      const a = Math.random() * 6.28, r = SIEGE.clear + Math.random() * (SIEGE.zone - SIEGE.clear - 6);
-      const p = { x: siege.x + Math.cos(a) * r, y: siege.y + Math.sin(a) * r };
-      if (!barred(p.x, p.y, 0.6, 0) && distance(p, player) > 16) return p;
-    }
-    return null;
-  }
-  function reinforce(hunting) {
-    const at = ground();
-    if (!at) return;
-    const kind = SIEGE.kinds[besiegers.length % SIEGE.kinds.length];
-    let q = besiegers.find(q => !bots.some(b => b.squad === q && b.state !== 'dead')); // a place that has fallen empty
-    if (!q) { if (besiegers.length >= SIEGE.size) return; besiegers.push(q = { kinds: [kind], name: 'Siege', h: 0, s: 0, start: 0, way: 1 }); }
-    q.posts = [{ from: at, to: at, length: 0 }];
-    spawn(q, 0);
-    if (hunting) alert(bots[bots.length - 1], player);
-  }
-  function lay(dt) {
-    if (!siege) return;
-    if (!manned) { manned = true; for (let i = 0; i < SIEGE.size; i++) reinforce(false); }
-    heat -= dt;
-    const here = distance(player, siege) < SIEGE.zone && player.hp > 0;
-    const alive = bots.filter(b => besiegers.includes(b.squad) && b.state !== 'dead');
-    if (here && alive.some(b => !['patrol', 'search'].includes(b.state))) heat = 8;
-    if (!here || heat <= 0) next = SIEGE.every;
-    if (alive.length < SIEGE.size && (next -= dt) <= 0) { next = SIEGE.every; reinforce(here && heat > 0); }
-  }
   function dispatch(dt) {
     if (!factory) return;
     if (convoy.length) { // they leave in pairs, close behind one another
@@ -351,15 +326,15 @@ export function createCombat(scene, player) {
     }
     const missing = [];
     for (const q of squads) {
-      if (q.indoor || jammed(q)) continue; // indoors, broken is broken; jammed, no call gets out
+      if (q.indoor || (safe && local(q))) continue; // indoors, broken is broken; on safe ground, no call gets out
       const here = new Set();
       for (const b of bots) if (b.squad === q && b.state !== 'dead') here.add(b.n);
       if (!here.size) { q.s = q.start; q.way = q.startWay; q.offset = { x: 0, y: 0 }; q.goal = null; } // a whole squad starts its beat afresh
       q.kinds.forEach((_, n) => { if (!here.has(n)) missing.push([q, n]); });
     }
-    if (!missing.length) { due = REBUILD; return; }
+    if (!missing.length) { due = delay; return; }
     if ((due -= dt) > 0) return;
-    due = REBUILD; release = 0;
+    due = delay; release = 0;
     convoy.push(...missing.filter(([q, n]) => factory.take([q.kinds[n]])));
   }
   const after = b => b.route ? 'march' : 'patrol'; // what it goes back to once it loses you
@@ -371,7 +346,6 @@ export function createCombat(scene, player) {
     bolts.forEach(b => scene.remove(b.m)); bolts.length = 0;
     waves.forEach(w => scene.remove(w.m)); waves.length = 0;
     squads.forEach(spawnSquad);
-    besiegers.length = 0; manned = false; heat = 0;
   }
 
   // a bot that notices you tells its own squad, and nobody else
@@ -397,7 +371,6 @@ export function createCombat(scene, player) {
     alert(b, player);
     if (b.kind === 'blue') b.cover = findCover(b);
     if (b.hp > 0) return;
-    if (besiegers.includes(b.squad)) heat = 20; // one down: the others are sent for
     b.state = 'dead'; b.t = 2.5; destroyed++; sound('destroy'); onDeath?.(b);
     burst(b.x, b.y, b.K.height * 0.5, '#ff9a3c', 30, 7, b.h);
     b.ring.visible = b.back.visible = b.front.visible = false;
@@ -433,7 +406,7 @@ export function createCombat(scene, player) {
 
   function think(b, dt) {
     const K = b.K, d = distance(b, player), alive = player.hp > 0;
-    const sight = alive && !player.unseen && d < 42 && sees(b, player);
+    const sight = alive && !player.unseen && !(safe && AREAS.both(player)) && d < 42 && sees(b, player);
     b.moving = 0; b.cool -= dt; b.t -= dt;
     // notice the player: ahead of them within sightRange, or very close in any direction
     const ahead = Math.cos(angleTo(b, player) - b.facing) > 0.2;
@@ -703,7 +676,7 @@ export function createCombat(scene, player) {
         }
       }
     }
-    if (world) { dispatch(world); lay(world); }
+    if (world) dispatch(world);
     if (firing) attack();
     if (world) spread(world);
 
@@ -740,10 +713,20 @@ export function createCombat(scene, player) {
     set frozen(on) { frozen = on; },
     set pace(n) { pace = n; },
     set armour(on) { armour = on; },
-    set jam(spot) { if (spot && !jam) { jam = spot; for (let i = convoy.length - 1; i >= 0; i--) if (jammed(convoy[i][0])) convoy.splice(i, 1); } jam = spot; },
-    set siege(spot) { siege = spot; },
-    /** How many bots out of doors are still standing: within `reach` of a spot, or else all that the jam covers. */
-    left: (spot, reach) => bots.filter(b => b.state !== 'dead' && !b.indoor && (reach ? distance(b, spot) < reach : jam && jammed(b.squad))).length,
+    /** The fake signal is out (or, loading an earlier save, is not yet). */
+    set safe(on) {
+      if (on === safe) return;
+      safe = on;
+      if (!on) return squads.filter(q => local(q) && !bots.some(b => b.squad === q)).forEach(spawnSquad);
+      for (let i = bots.length - 1; i >= 0; i--) if (local(bots[i].squad)) { removeBot(bots[i]); bots.splice(i, 1); }
+      for (let i = convoy.length - 1; i >= 0; i--) if (local(convoy[i][0])) convoy.splice(i, 1);
+    },
+    /** How long after a loss on the roads before it is made good. */
+    set delay(s) { const next = s || REBUILD; if (next !== delay) due = delay = next; },
+    /** How many bots are still standing in an area: 'canteen', 'street' or 'both'. */
+    standing: area => bots.filter(b => b.state !== 'dead' && !b.indoor && AREAS[area](b)).length,
+    /** Have replacements for the bots here set out? */
+    incoming: () => convoy.some(([q]) => local(q)) || bots.some(b => b.route && b.state !== 'dead' && local(b.squad)),
     set joined(on) { joined = on; if (!on) dismiss(); },
     bots, squads, gun, update, attack, reset, alarm,
     get streets() { return squadsOnStreets; },
